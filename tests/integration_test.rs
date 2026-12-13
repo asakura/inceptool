@@ -261,3 +261,24 @@ fn integration_config_prints_resolved_toml(inceptool_cmd: Result<TestEnv>) -> Re
 
     Ok(())
 }
+
+#[rstest]
+#[case::renders(r#"{"model":{"display_name":"Opus"},"session_id":"abc"}"#, "abc")]
+#[case::malformed("not-json", "Claude # Error")]
+#[case::empty("", "Claude # Error")]
+fn statusline_prints_and_succeeds(
+    inceptool_cmd: Result<TestEnv>,
+    #[case] payload: &str,
+    #[case] expected: &str,
+) -> Result<()> {
+    let mut env = inceptool_cmd?;
+
+    env.cmd
+        .arg("statusline")
+        .write_stdin(payload)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(expected));
+
+    Ok(())
+}

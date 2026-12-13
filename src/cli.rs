@@ -1,5 +1,6 @@
 //! Command-line argument parsing for `inceptool <command> [args]`, dispatched
-//! git-style on the first token (`claude <hook>`, `gemini <hook>`, `config`).
+//! git-style on the first token (`claude <hook>`, `gemini <hook>`, `config`,
+//! `statusline`).
 
 use inceptool_driver_claude::ClaudeDriver;
 use inceptool_driver_gemini::GeminiDriver;
@@ -19,6 +20,7 @@ use miette::{IntoDiagnostic as _, Result};
 /// - `Config` prints the fully resolved configuration (built-in defaults
 ///   merged with any user overrides) as TOML — the `git config --list`
 ///   equivalent for `inceptool`'s merged settings.
+/// - `Statusline` is what Claude Code's `statusLine` setting runs.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Process a hook event using Claude Code's wire format.
@@ -33,6 +35,8 @@ pub enum Command {
     },
     /// Print the fully resolved configuration as TOML.
     Config,
+    /// Render the Claude Code status line from the JSON on stdin.
+    Statusline,
 }
 
 /// What `main` should do with a parsed [`Cli`], resolved eagerly by
@@ -60,6 +64,8 @@ pub enum Action {
     },
     /// Print the resolved configuration as TOML.
     ShowConfig,
+    /// Render the Claude Code status line.
+    Statusline,
 }
 
 /// A parsed `inceptool <command>` invocation.
@@ -103,6 +109,7 @@ impl Cli {
                 hook_kind: GeminiDriver.hook_kind(&hook).into_diagnostic()?,
             },
             Command::Config => Action::ShowConfig,
+            Command::Statusline => Action::Statusline,
         };
 
         Ok((cli.verbose, action))
@@ -141,6 +148,13 @@ mod tests {
     fn parse_config() -> Result<(), TestError> {
         let cli = Cli::try_parse_from(["inceptool", "config"])?;
         assert_matches!(cli.command, Command::Config);
+        Ok(())
+    }
+
+    #[rstest]
+    fn parse_statusline() -> Result<(), TestError> {
+        let cli = Cli::try_parse_from(["inceptool", "statusline"])?;
+        assert_matches!(cli.command, Command::Statusline);
         Ok(())
     }
 

@@ -48,6 +48,23 @@ Commands:
   settings (e.g. `PreToolUse` for Claude, `BeforeTool` for Gemini).
 - `inceptool config` — print the fully resolved configuration (built-in
   defaults merged with any user overrides) as TOML.
+- `inceptool statusline` — render the Claude Code
+  [status line](https://code.claude.com/docs/en/statusline): model, context
+  used, tokens left before auto-compact, five-hour usage (once 80% or less is
+  left) and weekly usage (once 60% or less is left), time until the five-hour
+  limit resets, cost, lines changed and session id, plus vim mode, agent and
+  worktree on a second line. Colors are Catppuccin Frappé. Enable it in
+  Claude Code's `settings.json`:
+
+  ```json
+  {
+    "statusLine": {
+      "type": "command",
+      "command": "inceptool statusline",
+      "refreshInterval": 1
+    }
+  }
+  ```
 
 ## Configuration
 

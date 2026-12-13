@@ -30,9 +30,13 @@
 //! - [`error`]: [`error::ClaudeDriverError`] (the `Driver::Error` type) and
 //!   [`error::ConversionError`] (failures mapping a `HookOutputEvent` to a
 //!   Claude-specific `hookSpecificOutput`).
+//! - [`statusline`]: [`statusline::StatusLineInput`], the payload Claude Code
+//!   pipes to a `statusLine` command. It is not a hook, so it bypasses
+//!   `Driver`.
 
 pub mod driver;
 pub mod error;
+pub mod statusline;
 pub mod types;
 
 pub use driver::ClaudeDriver;

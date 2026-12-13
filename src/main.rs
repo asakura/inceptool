@@ -19,7 +19,8 @@
 //! a [`Conn`](inceptool_protocol::session::Conn) via the selected
 //! [`Driver`], run it through the pipeline, and write the result to stdout.
 //! The `config` command instead prints the fully resolved configuration as
-//! TOML and exits, without touching stdin.
+//! TOML and exits, without touching stdin. The `statusline` command renders
+//! Claude Code's status line from stdin, bypassing the registry.
 //!
 //! See the workspace `README.md` for the architecture overview, stage
 //! pipeline, and `inceptool.toml` configuration format.
@@ -33,12 +34,14 @@
 //! - **[`logging`]**: Initializes the `tracing` subscriber.
 //! - **[`registry`]**: Builds the stage [`inceptool_engine::Registry`] from configuration.
 //! - **[`output`]**: Formats the engine's output and writes it to stdout.
+//! - **[`statusline`]**: Renders the Claude Code status line.
 
 mod cli;
 mod config;
 mod logging;
 mod output;
 mod registry;
+mod statusline;
 
 use cli::{Action, Cli};
 use config::Config;
@@ -112,5 +115,6 @@ fn main() -> Result<()> {
         Action::Claude { hook_kind } => process_hook("claude", &ClaudeDriver, hook_kind),
         Action::Gemini { hook_kind } => process_hook("gemini", &GeminiDriver, hook_kind),
         Action::ShowConfig => show_config(),
+        Action::Statusline => statusline::run(),
     }
 }
