@@ -1,6 +1,7 @@
 //! Assembles the segments into lines and connects them to stdin and stdout.
 
 use super::bar::ContextBar;
+use super::diff::Changes;
 use super::segment::{
     AgentName, Limit, LinesChanged, ModelName, SessionCost, SessionId, VimMode, WorktreeName,
 };
@@ -12,6 +13,7 @@ use miette::{IntoDiagnostic as _, Result};
 
 use std::fmt;
 use std::io::{self, Read as _, Write as _};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What the status line shows beyond its defaults.
@@ -29,6 +31,7 @@ pub struct StatusLine<'a> {
     input: &'a StatusLineInput<'a>,
     now: u64,
     options: Options,
+    changes: Option<Changes>,
 }
 
 impl<'a> StatusLine<'a> {
@@ -39,7 +42,15 @@ impl<'a> StatusLine<'a> {
             input,
             now,
             options,
+            changes: None,
         }
+    }
+
+    /// Shows `changes` in place of the payload's line counters, when given.
+    #[must_use = "returns the updated value; the original is unchanged"]
+    pub const fn with_changes(mut self, changes: Option<Changes>) -> Self {
+        self.changes = changes;
+        self
     }
 }
 
@@ -54,6 +65,7 @@ impl fmt::Display for StatusLine<'_> {
             .cost
             .then(|| SessionCost::new(input.cost))
             .flatten();
+        let changes = self.changes.or_else(|| input.cost.map(Changes::from_cost));
 
         let mut summary = Joiner::new(f, "");
         summary.push(Some(model))?;
@@ -61,7 +73,7 @@ impl fmt::Display for StatusLine<'_> {
         summary.push(Limit::five_hour(limits, self.now))?;
         summary.push(Limit::week(limits, self.now))?;
         summary.push(cost)?;
-        summary.push(LinesChanged::new(input.cost))?;
+        summary.push(changes.and_then(LinesChanged::new))?;
         summary.push(SessionId::new(input.session_id.as_ref()))?;
 
         let mut extras = Joiner::new(f, "\n");
@@ -88,7 +100,13 @@ pub fn run(options: Options) -> Result<()> {
 
     match StatusLineInput::from_json(&json) {
         Ok(input) => {
-            writeln!(stdout, "{}", StatusLine::new(&input, now, options))
+            let changes = input
+                .cwd
+                .as_ref()
+                .and_then(|cwd| Changes::from_git(Path::new(cwd.as_str())));
+            let status = StatusLine::new(&input, now, options).with_changes(changes);
+
+            writeln!(stdout, "{status}")
         }
         Err(err) => {
             tracing::error!(error = %err, "invalid status line payload");
@@ -318,6 +336,22 @@ mod tests {
             assert_eq!(
                 line(&json, 0, Options::default())?,
                 ["Claude", bar.as_str()].join(" | ")
+            );
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::replaces_counters(Changes { added: 2, removed: 1 }, " | +2 -1")]
+        #[case::clean_tree(Changes::default(), "")]
+        fn git_changes(#[case] changes: Changes, #[case] rest: &str) -> Result<(), TestError> {
+            let input = StatusLineInput::from_json(r#"{"cost":{"total_lines_added":9}}"#)?;
+            let status = StatusLine::new(&input, NOW, Options::default());
+            let mut expected = ["Claude", BAR].join(" | ");
+            expected.push_str(rest);
+
+            assert_eq!(
+                strip_ansi(&status.with_changes(Some(changes)).to_string()),
+                expected
             );
             Ok(())
         }

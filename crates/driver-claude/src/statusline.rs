@@ -33,6 +33,9 @@ pub struct StatusLineInput<'a> {
     /// Current session identifier.
     #[serde(borrow, default)]
     pub session_id: Option<Text<'a>>,
+    /// The session's current working directory.
+    #[serde(borrow, default)]
+    pub cwd: Option<Text<'a>>,
     /// The model in use.
     #[serde(borrow, default)]
     pub model: Option<Model<'a>>,

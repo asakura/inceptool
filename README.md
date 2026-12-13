@@ -52,7 +52,7 @@ Commands:
   [status line](https://code.claude.com/docs/en/statusline): model, a context
   bar marked at 100k (`compact`) and 150k (`COMPACT NOW`) tokens, five-hour
   usage (once 80% or less is left) and weekly usage (once 60% or less is left)
-  with the time until each resets, lines added and removed, and
+  with the time until each resets, uncommitted lines added and removed, and
   session id, plus vim mode, agent and worktree on a second line. `--cost` adds
   the session cost and `--model-version` keeps the version in the model name.
   Colors are Catppuccin Frappé. Enable it in
