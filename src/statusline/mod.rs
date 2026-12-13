@@ -13,7 +13,8 @@
 //! - `render` lays out the lines and does the I/O,
 //! - `segment` decides whether a piece shows and how it looks,
 //! - `style` owns the colors (Catppuccin Frapp\u{e9}) and the separators,
-//! - `bar` draws the context bar.
+//! - `bar` draws the context bar,
+//! - `diff` counts the changed lines.
 //!
 //! ## Flow
 //!
@@ -27,6 +28,7 @@
 //! successfully, since Claude Code hides the output of a failed command.
 
 mod bar;
+mod diff;
 mod render;
 mod segment;
 mod style;

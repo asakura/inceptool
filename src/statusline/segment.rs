@@ -9,6 +9,7 @@
 //! (80% left), weekly from 40% (60% left). Its countdown shows and hides with
 //! it.
 
+use super::diff::Changes;
 use super::style::{Color, Painted};
 
 use inceptool_driver_claude::statusline::{
@@ -42,10 +43,7 @@ pub(super) struct SessionCost(f64);
 
 /// Lines of code added and removed, at least one of them non-zero.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct LinesChanged {
-    added: u64,
-    removed: u64,
-}
+pub(super) struct LinesChanged(Changes);
 
 /// The session identifier.
 #[derive(Debug, Clone, Copy)]
@@ -122,12 +120,8 @@ impl SessionCost {
 
 impl LinesChanged {
     #[must_use = "returns the segment only when lines changed"]
-    pub(super) fn new(cost: Option<Cost>) -> Option<Self> {
-        let cost = cost?;
-        let added = cost.total_lines_added.unwrap_or_default();
-        let removed = cost.total_lines_removed.unwrap_or_default();
-
-        (added > 0 || removed > 0).then_some(Self { added, removed })
+    pub(super) fn new(changes: Changes) -> Option<Self> {
+        (changes != Changes::default()).then_some(Self(changes))
     }
 }
 
@@ -200,7 +194,7 @@ impl fmt::Display for SessionCost {
 
 impl fmt::Display for LinesChanged {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { added, removed } = *self;
+        let Changes { added, removed } = self.0;
 
         if added > 0 {
             let text = format_args!("+{added}");
