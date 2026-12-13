@@ -106,11 +106,11 @@
           actionlint.enable = true;
 
           # The built-in `files` only covers workflows; local actions live under
-          # .github/actions/ and need auditing too.
+          # .github/actions/ and need auditing too, as does the Dependabot config.
           zizmor = {
             enable = true;
             entry = "${pkgs.zizmor}/bin/zizmor --offline";
-            files = "^\\.github/(workflows|actions)/";
+            files = "^\\.github/(workflows/|actions/|dependabot\\.yml$)";
           };
 
           cargo-deny = {
