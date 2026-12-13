@@ -23,3 +23,7 @@ rstest.workspace = true
 
 [lints]
 workspace = true
+
+[package.metadata.cargo-machete]
+# `strum_macros::EnumString` expands to paths under `::strum`.
+ignored = ["strum"]

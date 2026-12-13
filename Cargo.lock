@@ -1523,7 +1523,6 @@ dependencies = [
  "inceptool-parsers",
  "inceptool-protocol",
  "indoc",
- "regex",
  "rstest",
  "serde-saphyr",
  "serde_json",
