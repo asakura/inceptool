@@ -54,7 +54,6 @@ inceptool_driver-gemini = { version = "0.9", package = "inceptool-driver-gemini"
 inceptool_engine = { version = "0.1", package = "inceptool-engine", path = "crates/engine" }
 inceptool_parsers = { version = "0.1", package = "inceptool-parsers", path = "crates/parsers" }
 inceptool_protocol = { version = "0.2", package = "inceptool-protocol", path = "crates/protocol" }
-inceptool_risk-data = { version = "0.1", package = "inceptool-risk-data", path = "crates/risk-data" }
 inceptool_stages = { version = "0.3", package = "inceptool-stages", path = "crates/stages" }
 indoc = { version = "2.0", default-features = false }
 insta = { version = "1.48", default-features = false, features = [
@@ -62,7 +61,6 @@ insta = { version = "1.48", default-features = false, features = [
   "redactions",
 ] }
 miette = { version = "7.6", default-features = false, features = ["fancy"] }
-phf = { version = "0.14", default-features = false, features = ["std"] }
 phf_codegen = { version = "0.14", default-features = false }
 predicates = { version = "3.1", default-features = false }
 proc-macro2 = { version = "1.0", default-features = false, features = [
