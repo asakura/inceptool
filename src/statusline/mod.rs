@@ -13,13 +13,12 @@
 //! - `render` lays out the lines and does the I/O,
 //! - `segment` decides whether a piece shows and how it looks,
 //! - `style` owns the colors (Catppuccin Frapp\u{e9}) and the separators,
-//! - `context` estimates context window usage.
+//! - `bar` draws the context bar.
 //!
 //! ## Flow
 //!
-//! 1. **First line**: model, context used, tokens left, five-hour and weekly
-//!    usage, time until the five-hour limit resets, cost, lines changed and
-//!    session id.
+//! 1. **First line**: model, context bar, five-hour and weekly usage with the
+//!    time until each resets, cost, lines changed and session id.
 //! 2. **Second line**: vim mode, agent and worktree, when any is present.
 //!
 //! ## Edge Cases
@@ -27,9 +26,9 @@
 //! A payload that cannot be decoded prints an error line and exits
 //! successfully, since Claude Code hides the output of a failed command.
 
-mod context;
+mod bar;
 mod render;
 mod segment;
 mod style;
 
-pub use render::run;
+pub use render::{Options, run};

@@ -5,54 +5,36 @@
 //!
 //! ## Edge Cases
 //!
-//! Each rate limit percentage appears only once its window is used enough:
-//! five-hour from 20% (80% left), weekly from 40% (60% left). When both appear
-//! they merge into `23/41%`; alone, each is labelled `5h` or `7d`.
+//! A rate limit appears only once its window is used enough: five-hour from 20%
+//! (80% left), weekly from 40% (60% left). Its countdown shows and hides with
+//! it.
 
-use super::context::{self, FULL_PCT};
 use super::style::{Color, Painted};
 
 use inceptool_driver_claude::statusline::{
-    Agent, ContextWindow, Cost, Model, RateLimitWindow, RateLimits, Text, Vim, Worktree,
+    Agent, Cost, Model, RateLimitWindow, RateLimits, Text, Vim, Worktree,
 };
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 const DEFAULT_MODEL: &str = "Claude";
 const FIVE_HOUR_SHOWN_FROM_PCT: f64 = 20.0;
 const WEEK_SHOWN_FROM_PCT: f64 = 40.0;
 const PCT_STEPS: f64 = 10.0;
-const THOUSAND: f64 = 1_000.0;
-const MILLION: f64 = 1_000_000.0;
 const SECS_PER_MINUTE: u64 = 60;
 const SECS_PER_HOUR: u64 = 3_600;
+const SECS_PER_DAY: u64 = 86_400;
 
 /// The model in use.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ModelName<'a>(&'a str);
 
-/// How much of the context window is used; hidden once it is full.
+/// One rate limit window: how much is used and how long until it resets.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ContextUsed(f64);
-
-/// Tokens left before the context window fills.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct TokensLeft {
-    tokens: f64,
-    used_pct: f64,
+pub(super) struct Limit {
+    pct: f64,
+    resets_in: Option<Countdown>,
 }
-
-/// The rate limit percentages that are high enough to matter.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Usage {
-    Both { five_hour: f64, week: f64 },
-    FiveHour(f64),
-    Week(f64),
-}
-
-/// Time until the five-hour window resets.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ResetsIn(Countdown);
 
 /// Estimated cost of the session in US dollars.
 #[derive(Debug, Clone, Copy)]
@@ -88,66 +70,46 @@ pub(super) struct WorktreeName<'a> {
 #[derive(Debug, Clone, Copy)]
 struct Percent(f64);
 
-/// A token count, abbreviated with a `k` or `M` suffix.
-#[derive(Debug, Clone, Copy)]
-struct Tokens(f64);
-
-/// A span of seconds.
+/// A span of seconds, shown as whole days or as `h:mm`.
 #[derive(Debug, Clone, Copy)]
 struct Countdown(u64);
 
 impl<'a> ModelName<'a> {
     /// Falls back to a generic name when the payload has none.
     #[must_use = "returns the segment to display"]
-    pub(super) fn new(model: Option<&'a Model<'_>>) -> Self {
+    pub(super) fn new(model: Option<&'a Model<'_>>, keep_version: bool) -> Self {
         let name = model.and_then(|model| non_empty(model.display_name.as_ref()));
+        let name = name.unwrap_or(DEFAULT_MODEL);
 
-        Self(name.unwrap_or(DEFAULT_MODEL))
+        Self(if keep_version {
+            name
+        } else {
+            without_version(name)
+        })
     }
 }
 
-impl ContextUsed {
-    #[must_use = "returns the segment only while the window is not full"]
-    pub(super) fn new(window: ContextWindow) -> Option<Self> {
-        let pct = context::used_pct(window);
-
-        (pct < FULL_PCT).then_some(Self(pct))
+impl Limit {
+    #[must_use = "returns the segment only once the window is used enough"]
+    pub(super) fn five_hour(limits: RateLimits, now: u64) -> Option<Self> {
+        Self::new(limits.five_hour?, FIVE_HOUR_SHOWN_FROM_PCT, now)
     }
-}
 
-impl TokensLeft {
-    #[must_use = "returns the segment to display"]
-    pub(super) fn new(window: ContextWindow) -> Self {
-        Self {
-            tokens: context::tokens_left(window),
-            used_pct: context::used_pct(window),
-        }
+    #[must_use = "returns the segment only once the window is used enough"]
+    pub(super) fn week(limits: RateLimits, now: u64) -> Option<Self> {
+        Self::new(limits.seven_day?, WEEK_SHOWN_FROM_PCT, now)
     }
-}
 
-impl Usage {
-    #[must_use = "returns the segment only when a window is used enough"]
-    pub(super) fn new(limits: Option<RateLimits>) -> Option<Self> {
-        let limits = limits.unwrap_or_default();
-        let five_hour = due_pct(limits.five_hour, FIVE_HOUR_SHOWN_FROM_PCT);
-        let week = due_pct(limits.seven_day, WEEK_SHOWN_FROM_PCT);
+    #[must_use = "returns the segment only once the window is used enough"]
+    fn new(window: RateLimitWindow, shown_from: f64, now: u64) -> Option<Self> {
+        let pct = window.used_percentage.filter(|&pct| pct >= shown_from)?;
+        let resets_in = window
+            .resets_at
+            .map(|at| at.saturating_sub(now))
+            .filter(|&secs| secs > 0)
+            .map(Countdown);
 
-        match (five_hour, week) {
-            (Some(five_hour), Some(week)) => Some(Self::Both { five_hour, week }),
-            (Some(pct), None) => Some(Self::FiveHour(pct)),
-            (None, Some(pct)) => Some(Self::Week(pct)),
-            (None, None) => None,
-        }
-    }
-}
-
-impl ResetsIn {
-    #[must_use = "returns the segment only while a reset is pending"]
-    pub(super) fn new(limits: Option<RateLimits>, now: u64) -> Option<Self> {
-        let resets_at = limits?.five_hour?.resets_at?;
-        let secs = resets_at.saturating_sub(now);
-
-        (secs > 0).then_some(Self(Countdown(secs)))
+        Some(Self { pct, resets_in })
     }
 }
 
@@ -208,44 +170,19 @@ impl fmt::Display for ModelName<'_> {
     }
 }
 
-impl fmt::Display for ContextUsed {
+impl fmt::Display for Limit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let pct = Painted::new(Color::for_usage(self.0), Percent(self.0));
+        let Self { pct, resets_in } = *self;
 
-        write!(f, "{pct} used")
-    }
-}
+        Painted::new(Color::for_usage(pct), Percent(pct)).fmt(f)?;
 
-impl fmt::Display for TokensLeft {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let color = Color::for_usage(self.used_pct);
-        let left = format_args!("~{} left", Tokens(self.tokens));
+        if let Some(countdown) = resets_in {
+            let text = format_args!("\u{21ba} ~{countdown}");
 
-        write!(f, "{}", Painted::new(color, left))
-    }
-}
-
-impl fmt::Display for Usage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let percent = |pct| Painted::new(Color::for_usage(pct), Percent(pct));
-
-        match *self {
-            Self::Both { five_hour, week } => {
-                let five_hour = Painted::new(Color::for_usage(five_hour), one_decimal(five_hour));
-
-                write!(f, "{five_hour}/{}", percent(week))
-            }
-            Self::FiveHour(pct) => write!(f, "5h {}", percent(pct)),
-            Self::Week(pct) => write!(f, "7d {}", percent(pct)),
+            write!(f, " {}", Painted::new(Color::Overlay, text))?;
         }
-    }
-}
 
-impl fmt::Display for ResetsIn {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let text = format_args!("\u{21ba} {}", self.0);
-
-        write!(f, "{}", Painted::new(Color::Overlay, text))
+        Ok(())
     }
 }
 
@@ -325,49 +262,37 @@ impl fmt::Display for Percent {
     }
 }
 
-impl fmt::Display for Tokens {
-    #[expect(clippy::float_arithmetic, reason = "scales a display-only count")]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let count = self.0;
-
-        if count < THOUSAND {
-            write!(f, "{count:.0}")
-        } else if count < MILLION {
-            write!(f, "{:.1}k", count / THOUSAND)
-        } else {
-            let mut millions = String::new();
-            write!(millions, "{:.2}", count / MILLION)?;
-            // Two decimals, but `2.0M` rather than `2.00M`.
-            let trimmed = millions.strip_suffix('0').unwrap_or(&millions);
-            write!(f, "{trimmed}M")
-        }
-    }
-}
-
 impl fmt::Display for Countdown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let secs = self.0;
+        let days = secs.checked_div(SECS_PER_DAY).unwrap_or_default();
+
+        if days > 0 {
+            return write!(f, "{days}d");
+        }
+
         let hours = secs.checked_div(SECS_PER_HOUR).unwrap_or_default();
         let minutes = secs
             .checked_rem(SECS_PER_HOUR)
             .and_then(|rest| rest.checked_div(SECS_PER_MINUTE))
             .unwrap_or_default();
 
-        if hours > 0 {
-            write!(f, "{hours}h{minutes:02}m")
-        } else {
-            let seconds = secs.checked_rem(SECS_PER_MINUTE).unwrap_or_default();
-            write!(f, "{minutes}m{seconds:02}s")
-        }
+        write!(f, "{hours}:{minutes:02}")
     }
 }
 
-/// Returns the window's usage once it reaches `shown_from`.
-#[must_use = "returns the percentage only when it should be shown"]
-fn due_pct(window: Option<RateLimitWindow>, shown_from: f64) -> Option<f64> {
-    window
-        .and_then(|window| window.used_percentage)
-        .filter(|&pct| pct >= shown_from)
+/// Cuts a model name before its first word that starts with a digit, which is
+/// where the version and anything after it begin. A name that starts with one
+/// is kept whole.
+#[must_use = "returns the name without its version"]
+fn without_version(name: &str) -> &str {
+    name.match_indices(' ')
+        .find(|&(at, _)| {
+            name.get(at.saturating_add(1)..)
+                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .and_then(|(at, _)| name.get(..at))
+        .unwrap_or(name)
 }
 
 #[must_use = "returns the text only when there is something to show"]

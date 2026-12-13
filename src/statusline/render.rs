@@ -1,8 +1,8 @@
 //! Assembles the segments into lines and connects them to stdin and stdout.
 
+use super::bar::ContextBar;
 use super::segment::{
-    AgentName, ContextUsed, LinesChanged, ModelName, ResetsIn, SessionCost, SessionId, TokensLeft,
-    Usage, VimMode, WorktreeName,
+    AgentName, Limit, LinesChanged, ModelName, SessionCost, SessionId, VimMode, WorktreeName,
 };
 use super::style::{Color, Joiner, Painted};
 
@@ -14,18 +14,32 @@ use std::fmt;
 use std::io::{self, Read as _, Write as _};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// What the status line shows beyond its defaults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Show the estimated session cost.
+    pub cost: bool,
+    /// Keep the version in the model name.
+    pub model_version: bool,
+}
+
 /// One status line refresh, rendered through [`fmt::Display`].
 #[derive(Debug, Clone, Copy)]
 pub struct StatusLine<'a> {
     input: &'a StatusLineInput<'a>,
     now: u64,
+    options: Options,
 }
 
 impl<'a> StatusLine<'a> {
     /// Pairs a payload with the current time in Unix epoch seconds.
     #[must_use = "returns a renderable value; nothing is written until displayed"]
-    pub const fn new(input: &'a StatusLineInput<'a>, now: u64) -> Self {
-        Self { input, now }
+    pub const fn new(input: &'a StatusLineInput<'a>, now: u64, options: Options) -> Self {
+        Self {
+            input,
+            now,
+            options,
+        }
     }
 }
 
@@ -33,14 +47,20 @@ impl fmt::Display for StatusLine<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let input = self.input;
         let window = input.context_window.unwrap_or_default();
+        let limits = input.rate_limits.unwrap_or_default();
+        let model = ModelName::new(input.model.as_ref(), self.options.model_version);
+        let cost = self
+            .options
+            .cost
+            .then(|| SessionCost::new(input.cost))
+            .flatten();
 
         let mut summary = Joiner::new(f, "");
-        summary.push(Some(ModelName::new(input.model.as_ref())))?;
-        summary.push(ContextUsed::new(window))?;
-        summary.push(Some(TokensLeft::new(window)))?;
-        summary.push(Usage::new(input.rate_limits))?;
-        summary.push(ResetsIn::new(input.rate_limits, self.now))?;
-        summary.push(SessionCost::new(input.cost))?;
+        summary.push(Some(model))?;
+        summary.push(Some(ContextBar::new(window)))?;
+        summary.push(Limit::five_hour(limits, self.now))?;
+        summary.push(Limit::week(limits, self.now))?;
+        summary.push(cost)?;
         summary.push(LinesChanged::new(input.cost))?;
         summary.push(SessionId::new(input.session_id.as_ref()))?;
 
@@ -57,7 +77,7 @@ impl fmt::Display for StatusLine<'_> {
 ///
 /// Returns an error if stdin cannot be read or stdout cannot be written. A
 /// malformed payload is reported on stdout instead.
-pub fn run() -> Result<()> {
+pub fn run(options: Options) -> Result<()> {
     let mut json = String::new();
     io::stdin().read_to_string(&mut json).into_diagnostic()?;
 
@@ -67,7 +87,9 @@ pub fn run() -> Result<()> {
     let mut stdout = io::stdout();
 
     match StatusLineInput::from_json(&json) {
-        Ok(input) => writeln!(stdout, "{}", StatusLine::new(&input, now)),
+        Ok(input) => {
+            writeln!(stdout, "{}", StatusLine::new(&input, now, options))
+        }
         Err(err) => {
             tracing::error!(error = %err, "invalid status line payload");
             let message = format_args!("Claude # Error: {err}");
@@ -86,6 +108,8 @@ mod tests {
     use rstest::rstest;
 
     const NOW: u64 = 1_000_000;
+    /// The visible text of an empty context bar.
+    const BAR: &str = "                                                ";
 
     #[derive(thiserror::Error, Debug)]
     enum TestError {
@@ -114,148 +138,187 @@ mod tests {
     }
 
     /// Renders `json` as of [`NOW`], colors included.
-    fn render(json: &str) -> Result<String, TestError> {
+    fn render(json: &str, options: Options) -> Result<String, TestError> {
         let input = StatusLineInput::from_json(json)?;
 
-        Ok(StatusLine::new(&input, NOW).to_string())
+        Ok(StatusLine::new(&input, NOW, options).to_string())
     }
 
     /// Returns visible line `index` of the rendered output.
-    fn line(json: &str, index: usize) -> Result<String, TestError> {
-        strip_ansi(&render(json)?)
+    fn line(json: &str, index: usize, options: Options) -> Result<String, TestError> {
+        strip_ansi(&render(json, options)?)
             .lines()
             .nth(index)
             .map(str::to_owned)
             .ok_or_else(|| TestError::Failure("line missing".to_owned()))
     }
 
+    /// Maps each bar cell to its zone letter (`g`, `y`, `r`), upper case when
+    /// the cell has the bright background.
+    fn cells(json: &str) -> Result<String, TestError> {
+        const BACKGROUNDS: [(&str, char); 6] = [
+            ("48;2;166;209;137m", 'G'),
+            ("48;2;81;89;109m", 'g'),
+            ("48;2;229;200;144m", 'Y'),
+            ("48;2;102;96;92m", 'y'),
+            ("48;2;231;130;132m", 'R'),
+            ("48;2;103;75;89m", 'r'),
+        ];
+        let rendered = render(json, Options::default())?;
+
+        Ok(rendered
+            .split('\u{1b}')
+            .filter_map(|run| {
+                let (style, text) = run.split_once('m')?;
+                let (_, letter) = BACKGROUNDS
+                    .iter()
+                    .find(|(bg, _)| bg.strip_suffix('m').is_some_and(|bg| style.ends_with(bg)))?;
+
+                Some(text.chars().map(|_| *letter))
+            })
+            .flatten()
+            .collect())
+    }
+
     mod status_line {
         use super::*;
 
         #[rstest]
-        #[case::defaults("{}", "Claude | 0% used | ~200.0k left")]
-        #[case::null_model(r#"{"model":null}"#, "Claude | 0% used | ~200.0k left")]
-        #[case::null_context(r#"{"context_window":null}"#, "Claude | 0% used | ~200.0k left")]
-        #[case::model_name(
-            r#"{"model":{"display_name":"Opus"}}"#,
-            "Opus | 0% used | ~200.0k left"
-        )]
-        #[case::fractional_pct(
-            r#"{"context_window":{"used_percentage":42.5,"context_window_size":200000}}"#,
-            "Claude | 42.5% used | ~115.0k left"
-        )]
-        #[case::whole_pct(
-            r#"{"context_window":{"used_percentage":50.0}}"#,
-            "Claude | 50% used | ~100.0k left"
-        )]
-        #[case::full(r#"{"context_window":{"used_percentage":100}}"#, "Claude | ~0 left")]
-        #[case::below_one_k(
-            r#"{"context_window":{"used_percentage":99,"context_window_size":1000}}"#,
-            "Claude | 99% used | ~10 left"
-        )]
-        #[case::one_k(
-            r#"{"context_window":{"context_window_size":1000}}"#,
-            "Claude | 0% used | ~1.0k left"
-        )]
-        #[case::one_million(
-            r#"{"context_window":{"context_window_size":1000000}}"#,
-            "Claude | 0% used | ~1.0M left"
-        )]
-        #[case::two_decimals(
-            r#"{"context_window":{"context_window_size":1250000}}"#,
-            "Claude | 0% used | ~1.25M left"
-        )]
-        #[case::exact_from_tokens(
-            r#"{"context_window":{"used_percentage":8,"context_window_size":200000,"total_input_tokens":15500}}"#,
-            "Claude | 8% used | ~184.5k left"
-        )]
-        #[case::auto_compact_window(
-            r#"{"context_window":{"used_percentage":75,"context_window_size":1000000,"total_input_tokens":150000}}"#,
-            "Claude | 75% used | ~50.0k left"
-        )]
-        #[case::tokens_without_pct(
-            r#"{"context_window":{"used_percentage":0,"context_window_size":200000,"total_input_tokens":500}}"#,
-            "Claude | 0% used | ~199.5k left"
-        )]
-        #[case::session_id(
-            r#"{"session_id":"xyz123"}"#,
-            "Claude | 0% used | ~200.0k left | xyz123"
-        )]
-        #[case::empty_session_id(r#"{"session_id":""}"#, "Claude | 0% used | ~200.0k left")]
-        #[case::cost_cents(
-            r#"{"cost":{"total_cost_usd":0.01}}"#,
-            "Claude | 0% used | ~200.0k left | $0.01"
-        )]
-        #[case::cost_padded(
-            r#"{"cost":{"total_cost_usd":1.0}}"#,
-            "Claude | 0% used | ~200.0k left | $1.00"
-        )]
-        #[case::cost_zero(
-            r#"{"cost":{"total_cost_usd":0,"total_lines_added":0,"total_lines_removed":0}}"#,
-            "Claude | 0% used | ~200.0k left"
-        )]
-        #[case::lines_added(
-            r#"{"cost":{"total_lines_added":156}}"#,
-            "Claude | 0% used | ~200.0k left | +156"
-        )]
-        #[case::lines_removed(
-            r#"{"cost":{"total_lines_removed":23}}"#,
-            "Claude | 0% used | ~200.0k left | -23"
-        )]
+        #[case::defaults("{}", "Claude", "")]
+        #[case::null_model(r#"{"model":null}"#, "Claude", "")]
+        #[case::model_version(r#"{"model":{"display_name":"Opus 4.8"}}"#, "Opus", "")]
+        #[case::model_suffix(r#"{"model":{"display_name":"Opus 4.8 (1M context)"}}"#, "Opus", "")]
+        #[case::model_without_version(r#"{"model":{"display_name":"Opus"}}"#, "Opus", "")]
+        #[case::model_leading_version(r#"{"model":{"display_name":"3 Opus"}}"#, "3 Opus", "")]
+        #[case::session_id(r#"{"session_id":"xyz123"}"#, "Claude", " | xyz123")]
+        #[case::empty_session_id(r#"{"session_id":""}"#, "Claude", "")]
+        #[case::cost_hidden(r#"{"cost":{"total_cost_usd":1.0}}"#, "Claude", "")]
+        #[case::lines_added(r#"{"cost":{"total_lines_added":156}}"#, "Claude", " | +156")]
+        #[case::lines_removed(r#"{"cost":{"total_lines_removed":23}}"#, "Claude", " | -23")]
         #[case::lines_both(
             r#"{"cost":{"total_lines_added":5,"total_lines_removed":3}}"#,
-            "Claude | 0% used | ~200.0k left | +5 -3"
-        )]
-        #[case::resets_in_hours(
-            r#"{"rate_limits":{"five_hour":{"resets_at":1014820}}}"#,
-            "Claude | 0% used | ~200.0k left | \u{21ba} 4h07m"
-        )]
-        #[case::resets_in_minutes(
-            r#"{"rate_limits":{"five_hour":{"resets_at":1002850}}}"#,
-            "Claude | 0% used | ~200.0k left | \u{21ba} 47m30s"
-        )]
-        #[case::resets_in_seconds(
-            r#"{"rate_limits":{"five_hour":{"resets_at":1000005}}}"#,
-            "Claude | 0% used | ~200.0k left | \u{21ba} 0m05s"
-        )]
-        #[case::reset_passed(
-            r#"{"rate_limits":{"five_hour":{"resets_at":999999}}}"#,
-            "Claude | 0% used | ~200.0k left"
+            "Claude",
+            " | +5 -3"
         )]
         #[case::five_hour_hidden(
-            r#"{"rate_limits":{"five_hour":{"used_percentage":19.9}}}"#,
-            "Claude | 0% used | ~200.0k left"
+            r#"{"rate_limits":{"five_hour":{"used_percentage":19.9,"resets_at":1002850}}}"#,
+            "Claude",
+            ""
         )]
-        #[case::five_hour_shown(
+        #[case::five_hour_without_reset(
             r#"{"rate_limits":{"five_hour":{"used_percentage":20}}}"#,
-            "Claude | 0% used | ~200.0k left | 5h 20%"
+            "Claude",
+            " | 20%"
+        )]
+        #[case::five_hour_hours(
+            r#"{"rate_limits":{"five_hour":{"used_percentage":44,"resets_at":1004560}}}"#,
+            "Claude",
+            " | 44% \u{21ba} ~1:16"
+        )]
+        #[case::five_hour_minutes(
+            r#"{"rate_limits":{"five_hour":{"used_percentage":44,"resets_at":1002850}}}"#,
+            "Claude",
+            " | 44% \u{21ba} ~0:47"
+        )]
+        #[case::reset_passed(
+            r#"{"rate_limits":{"five_hour":{"used_percentage":44,"resets_at":999999}}}"#,
+            "Claude",
+            " | 44%"
         )]
         #[case::week_hidden(
             r#"{"rate_limits":{"seven_day":{"used_percentage":39}}}"#,
-            "Claude | 0% used | ~200.0k left"
+            "Claude",
+            ""
         )]
-        #[case::week_shown(
-            r#"{"rate_limits":{"seven_day":{"used_percentage":40}}}"#,
-            "Claude | 0% used | ~200.0k left | 7d 40%"
+        #[case::week_days(
+            r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1345599}}}"#,
+            "Claude",
+            " | 62% \u{21ba} ~3d"
         )]
-        #[case::both_merged(
+        #[case::week_one_day(
+            r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1086400}}}"#,
+            "Claude",
+            " | 62% \u{21ba} ~1d"
+        )]
+        #[case::week_under_a_day(
+            r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1086399}}}"#,
+            "Claude",
+            " | 62% \u{21ba} ~23:59"
+        )]
+        #[case::both(
             r#"{"rate_limits":{"five_hour":{"used_percentage":23.5},"seven_day":{"used_percentage":41.2}}}"#,
-            "Claude | 0% used | ~200.0k left | 23.5/41.2%"
+            "Claude",
+            " | 23.5% | 41.2%"
         )]
-        #[case::only_five_hour_due(
-            r#"{"rate_limits":{"five_hour":{"used_percentage":50},"seven_day":{"used_percentage":10}}}"#,
-            "Claude | 0% used | ~200.0k left | 5h 50%"
+        fn first_line(
+            #[case] json: &str,
+            #[case] model: &str,
+            #[case] rest: &str,
+        ) -> Result<(), TestError> {
+            let mut expected = [model, BAR].join(" | ");
+            expected.push_str(rest);
+
+            assert_eq!(line(json, 0, Options::default())?, expected);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::cost(
+            r#"{"cost":{"total_cost_usd":0.01}}"#,
+            Options { cost: true, model_version: false },
+            "$0.01"
         )]
-        #[case::only_week_due(
-            r#"{"rate_limits":{"five_hour":{"used_percentage":5},"seven_day":{"used_percentage":90}}}"#,
-            "Claude | 0% used | ~200.0k left | 7d 90%"
+        #[case::model_version(
+            r#"{"model":{"display_name":"Opus 4.8"}}"#,
+            Options { cost: false, model_version: true },
+            "Opus 4.8 | "
         )]
-        #[case::usage_before_countdown(
-            r#"{"rate_limits":{"five_hour":{"used_percentage":80,"resets_at":1002850}}}"#,
-            "Claude | 0% used | ~200.0k left | 5h 80% | \u{21ba} 47m30s"
-        )]
-        fn first_line(#[case] json: &str, #[case] expected: &str) -> Result<(), TestError> {
-            assert_eq!(line(json, 0)?, expected);
+        fn opted_in(
+            #[case] json: &str,
+            #[case] options: Options,
+            #[case] expected: &str,
+        ) -> Result<(), TestError> {
+            assert!(line(json, 0, options)?.contains(expected));
+            Ok(())
+        }
+
+        /// Cell counts are `(bright green, dim green, bright yellow, dim
+        /// yellow, bright red, dim red)`.
+        #[rstest]
+        #[case::empty(0, [0, 24, 1, 11, 1, 11])]
+        #[case::partial(60_000, [14, 10, 1, 11, 1, 11])]
+        #[case::compact(120_000, [24, 0, 4, 8, 1, 11])]
+        #[case::compact_now(165_000, [24, 0, 12, 0, 3, 9])]
+        #[case::overfull(400_000, [24, 0, 12, 0, 12, 0])]
+        fn bar_fill(#[case] tokens: u32, #[case] counts: [usize; 6]) -> Result<(), TestError> {
+            let mut json = String::from(r#"{"context_window":{"total_input_tokens":"#);
+            json.push_str(&tokens.to_string());
+            json.push_str("}}");
+
+            let bar = cells(&json)?;
+            let actual = ['G', 'g', 'Y', 'y', 'R', 'r'].map(|zone| bar.matches(zone).count());
+
+            assert_eq!(actual, counts);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::below(99_999, "")]
+        #[case::compact(100_000, " compact")]
+        #[case::almost_compact_now(149_999, " compact")]
+        #[case::compact_now(150_000, " COMPACT NOW")]
+        fn bar_label(#[case] tokens: u32, #[case] label: &str) -> Result<(), TestError> {
+            let mut json = String::from(r#"{"context_window":{"total_input_tokens":"#);
+            json.push_str(&tokens.to_string());
+            json.push_str("}}");
+
+            let mut bar = label.to_owned();
+            bar.extend(BAR.chars().skip(label.len()));
+
+            assert_eq!(
+                line(&json, 0, Options::default())?,
+                ["Claude", bar.as_str()].join(" | ")
+            );
             Ok(())
         }
 
@@ -272,24 +335,13 @@ mod tests {
             "NORMAL | agent: coder | worktree: feat"
         )]
         fn second_line(#[case] json: &str, #[case] expected: &str) -> Result<(), TestError> {
-            assert_eq!(line(json, 1)?, expected);
+            assert_eq!(line(json, 1, Options::default())?, expected);
             Ok(())
         }
 
         #[rstest]
         fn single_line_without_extras() -> Result<(), TestError> {
-            assert_eq!(render("{}")?.lines().count(), 1);
-            Ok(())
-        }
-
-        #[rstest]
-        fn merged_usage_is_colored_per_window() -> Result<(), TestError> {
-            let json = r#"{"rate_limits":{"five_hour":{"used_percentage":95},"seven_day":{"used_percentage":40}}}"#;
-
-            assert!(
-                render(json)?
-                    .contains("\u{1b}[38;2;231;130;132m95\u{1b}[0m/\u{1b}[38;2;166;209;137m40%")
-            );
+            assert_eq!(render("{}", Options::default())?.lines().count(), 1);
             Ok(())
         }
 
@@ -298,15 +350,15 @@ mod tests {
         #[case::yellow(70, "\u{1b}[38;2;229;200;144m")]
         #[case::red(90, "\u{1b}[38;2;231;130;132m")]
         fn threshold_color(#[case] pct: u8, #[case] color: &str) -> Result<(), TestError> {
-            let mut json = String::from(r#"{"context_window":{"used_percentage":"#);
+            let mut json = String::from(r#"{"rate_limits":{"five_hour":{"used_percentage":"#);
             json.push_str(&pct.to_string());
-            json.push_str("}}");
+            json.push_str("}}}");
 
             let mut expected = color.to_owned();
             expected.push_str(&pct.to_string());
             expected.push('%');
 
-            assert!(render(&json)?.contains(&expected));
+            assert!(render(&json, Options::default())?.contains(&expected));
             Ok(())
         }
     }
