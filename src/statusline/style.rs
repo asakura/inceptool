@@ -3,7 +3,7 @@
 use std::fmt;
 
 const SEPARATOR: &str = " | ";
-const RESET: &str = "\u{1b}[0m";
+pub(super) const RESET: &str = "\u{1b}[0m";
 /// Usage percentages from which the color turns yellow, then red.
 const WARN_PCT: f64 = 70.0;
 const CRITICAL_PCT: f64 = 90.0;
@@ -18,6 +18,14 @@ pub(super) enum Color {
     Red,
     Teal,
     Overlay,
+}
+
+/// The parts of the context bar, from roomy to overdue.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Zone {
+    Safe,
+    Compact,
+    CompactNow,
 }
 
 /// A value shown in one color, with the color reset afterwards.
@@ -57,6 +65,22 @@ impl Color {
             Self::Red => "\u{1b}[38;2;231;130;132m",
             Self::Teal => "\u{1b}[38;2;129;200;190m",
             Self::Overlay => "\u{1b}[38;2;131;139;167m",
+        }
+    }
+}
+
+impl Zone {
+    /// Returns the escape sequence for a bar cell: bold text on a bright
+    /// background when filled, colored text on a muted one when not.
+    #[must_use = "returns the escape sequence"]
+    pub(super) const fn style(self, filled: bool) -> &'static str {
+        match (self, filled) {
+            (Self::Safe, true) => "\u{1b}[1;38;2;48;52;70;48;2;166;209;137m",
+            (Self::Safe, false) => "\u{1b}[1;38;2;166;209;137;48;2;81;89;109m",
+            (Self::Compact, true) => "\u{1b}[1;38;2;48;52;70;48;2;229;200;144m",
+            (Self::Compact, false) => "\u{1b}[1;38;2;229;200;144;48;2;102;96;92m",
+            (Self::CompactNow, true) => "\u{1b}[1;38;2;48;52;70;48;2;231;130;132m",
+            (Self::CompactNow, false) => "\u{1b}[1;38;2;231;130;132;48;2;103;75;89m",
         }
     }
 }

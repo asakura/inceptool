@@ -115,6 +115,6 @@ fn main() -> Result<()> {
         Action::Claude { hook_kind } => process_hook("claude", &ClaudeDriver, hook_kind),
         Action::Gemini { hook_kind } => process_hook("gemini", &GeminiDriver, hook_kind),
         Action::ShowConfig => show_config(),
-        Action::Statusline => statusline::run(),
+        Action::Statusline(options) => statusline::run(options),
     }
 }

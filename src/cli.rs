@@ -2,6 +2,8 @@
 //! git-style on the first token (`claude <hook>`, `gemini <hook>`, `config`,
 //! `statusline`).
 
+use crate::statusline::Options;
+
 use inceptool_driver_claude::ClaudeDriver;
 use inceptool_driver_gemini::GeminiDriver;
 use inceptool_protocol::{Driver as _, HookKind};
@@ -36,7 +38,14 @@ pub enum Command {
     /// Print the fully resolved configuration as TOML.
     Config,
     /// Render the Claude Code status line from the JSON on stdin.
-    Statusline,
+    Statusline {
+        /// Show the estimated session cost.
+        #[arg(long)]
+        cost: bool,
+        /// Keep the version in the model name.
+        #[arg(long)]
+        model_version: bool,
+    },
 }
 
 /// What `main` should do with a parsed [`Cli`], resolved eagerly by
@@ -65,7 +74,7 @@ pub enum Action {
     /// Print the resolved configuration as TOML.
     ShowConfig,
     /// Render the Claude Code status line.
-    Statusline,
+    Statusline(Options),
 }
 
 /// A parsed `inceptool <command>` invocation.
@@ -109,7 +118,13 @@ impl Cli {
                 hook_kind: GeminiDriver.hook_kind(&hook).into_diagnostic()?,
             },
             Command::Config => Action::ShowConfig,
-            Command::Statusline => Action::Statusline,
+            Command::Statusline {
+                cost,
+                model_version,
+            } => Action::Statusline(Options {
+                cost,
+                model_version,
+            }),
         };
 
         Ok((cli.verbose, action))
@@ -152,9 +167,24 @@ mod tests {
     }
 
     #[rstest]
-    fn parse_statusline() -> Result<(), TestError> {
-        let cli = Cli::try_parse_from(["inceptool", "statusline"])?;
-        assert_matches!(cli.command, Command::Statusline);
+    #[case::defaults(&[], false, false)]
+    #[case::cost(&["--cost"], true, false)]
+    #[case::model_version(&["--model-version"], false, true)]
+    fn parse_statusline(
+        #[case] flags: &[&str],
+        #[case] cost: bool,
+        #[case] model_version: bool,
+    ) -> Result<(), TestError> {
+        let args = ["inceptool", "statusline"].iter().chain(flags);
+        let parsed = Cli::try_parse_from(args)?;
+
+        assert_eq!(
+            parsed.command,
+            Command::Statusline {
+                cost,
+                model_version
+            }
+        );
         Ok(())
     }
 

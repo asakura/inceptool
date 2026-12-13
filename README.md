@@ -49,11 +49,13 @@ Commands:
 - `inceptool config` — print the fully resolved configuration (built-in
   defaults merged with any user overrides) as TOML.
 - `inceptool statusline` — render the Claude Code
-  [status line](https://code.claude.com/docs/en/statusline): model, context
-  used, tokens left before auto-compact, five-hour usage (once 80% or less is
-  left) and weekly usage (once 60% or less is left), time until the five-hour
-  limit resets, cost, lines changed and session id, plus vim mode, agent and
-  worktree on a second line. Colors are Catppuccin Frappé. Enable it in
+  [status line](https://code.claude.com/docs/en/statusline): model, a context
+  bar marked at 100k (`compact`) and 150k (`COMPACT NOW`) tokens, five-hour
+  usage (once 80% or less is left) and weekly usage (once 60% or less is left)
+  with the time until each resets, lines added and removed, and
+  session id, plus vim mode, agent and worktree on a second line. `--cost` adds
+  the session cost and `--model-version` keeps the version in the model name.
+  Colors are Catppuccin Frappé. Enable it in
   Claude Code's `settings.json`:
 
   ```json

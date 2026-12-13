@@ -2,7 +2,7 @@
 //!
 //! Only the fields `inceptool` renders are modelled; unknown fields are
 //! ignored. Claude Code omits some objects and sends `null` for others, so
-//! every field tolerates both. Numbers that take part in percentage math are
+//! every field tolerates both. Numbers that take part in display math are
 //! `f64`, which also accepts integer JSON values.
 //!
 //! See <https://code.claude.com/docs/en/statusline> for the full schema.
@@ -79,13 +79,6 @@ pub struct Model<'a> {
 /// The `context_window` object.
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 pub struct ContextWindow {
-    /// The model's full context window, in tokens.
-    #[serde(default)]
-    pub context_window_size: Option<f64>,
-    /// Usage as a percentage of the auto-compact window, which may be smaller
-    /// than `context_window_size`.
-    #[serde(default)]
-    pub used_percentage: Option<f64>,
     /// Input tokens currently in context, including cache reads and writes.
     #[serde(default)]
     pub total_input_tokens: Option<f64>,
