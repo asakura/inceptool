@@ -14,7 +14,9 @@
 //! - `segment` decides whether a piece shows and how it looks,
 //! - `style` owns the colors (Catppuccin Frapp\u{e9}) and the separators,
 //! - `bar` draws the context bar,
-//! - `git` runs git with a deadline and times each call,
+//! - `repo` gathers what git reports for one refresh,
+//! - `git` runs git with a deadline and backs off from slow calls,
+//! - `cache` remembers git calls across refreshes,
 //! - `diff` counts the changed lines.
 //!
 //! ## Flow
@@ -29,9 +31,11 @@
 //! successfully, since Claude Code hides the output of a failed command.
 
 mod bar;
+mod cache;
 mod diff;
 mod git;
 mod render;
+mod repo;
 mod segment;
 mod style;
 

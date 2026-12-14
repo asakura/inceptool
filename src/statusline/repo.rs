@@ -1,0 +1,95 @@
+//! # Repository State Architecture
+//!
+//! Gathers what git reports about the session's directory for one refresh.
+//!
+//! ## Core Design
+//!
+//! All git calls of a refresh share one [`Git`] caller and the repository's
+//! cache file, so the cache is read and written at most once per refresh and a
+//! slow call anywhere marks the whole state slow.
+//!
+//! ## Flow
+//!
+//! 1. **Load**: read the cache file of the directory, if there is a cache
+//!    root.
+//! 2. **Ask**: run each git call through the cache.
+//! 3. **Store**: write the cache back if any call changed it.
+//!
+//! ## Edge Cases
+//!
+//! Without a cache root every call runs and nothing is remembered.
+
+use super::cache::{Cache, CacheFile};
+use super::diff::Changes;
+use super::git::Git;
+
+use std::path::Path;
+
+/// What git reports about the session's repository.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Repo {
+    /// Uncommitted lines added and removed, if git could tell.
+    pub changes: Option<Changes>,
+    /// Whether a git call was slow, so the state may be out of date.
+    pub slow: bool,
+}
+
+impl Repo {
+    /// Asks git about `dir` at Unix time `now`, remembering slow calls in a
+    /// file under `cache_root`.
+    #[must_use = "returns what git reported"]
+    pub(super) fn read(dir: &Path, now: u64, cache_root: Option<&Path>) -> Self {
+        let file = cache_root.and_then(|root| CacheFile::new(root, dir));
+        let text = file.as_ref().and_then(CacheFile::read);
+        let cache = text.as_deref().map_or_else(Cache::default, Cache::parse);
+        let mut git = Git::new(dir, now, cache);
+
+        let repo = Self {
+            changes: Changes::from_git(&mut git),
+            slow: git.is_slow(),
+        };
+
+        if let Some((file, changed)) = file.zip(git.into_changed()) {
+            file.write(&changed);
+        }
+
+        repo
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::statusline::git;
+
+    use rstest::rstest;
+
+    use std::{fs, io};
+
+    #[derive(thiserror::Error, Debug)]
+    enum TestError {
+        #[error(transparent)]
+        Io(#[from] io::Error),
+        #[error("Test failure: {0}")]
+        Failure(String),
+    }
+
+    mod read {
+        use super::*;
+
+        #[rstest]
+        fn writes_cache() -> Result<(), TestError> {
+            let dir = tempfile::TempDir::new()?;
+            let root = tempfile::TempDir::new()?;
+            if !git::setup(dir.path(), &["init", "--quiet"])? {
+                return Err(TestError::Failure("git init".to_owned()));
+            }
+
+            let _repo = Repo::read(dir.path(), 0, Some(root.path()));
+
+            assert_eq!(fs::read_dir(root.path())?.count(), 1);
+            Ok(())
+        }
+    }
+}

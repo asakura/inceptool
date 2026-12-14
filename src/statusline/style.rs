@@ -3,6 +3,7 @@
 use std::fmt;
 
 const SEPARATOR: &str = " \u{2503} ";
+const WORD_SEPARATOR: &str = " ";
 pub(super) const RESET: &str = "\u{1b}[0m";
 /// Usage percentages from which the color turns yellow, then red.
 const WARN_PCT: f64 = 70.0;
@@ -35,10 +36,12 @@ pub(super) struct Painted<T> {
     value: T,
 }
 
-/// Writes the segments of one line, separating the ones that are present.
+/// Writes the segments of one line, or the words of one segment, separating
+/// the ones that are present.
 pub(super) struct Joiner<'f, 'buf> {
     f: &'f mut fmt::Formatter<'buf>,
     lead: &'static str,
+    separator: &'static str,
 }
 
 impl Color {
@@ -95,7 +98,21 @@ impl<'f, 'buf> Joiner<'f, 'buf> {
     /// Starts a line; `lead` is written before its first segment only.
     #[must_use = "returns a joiner; nothing is written until a segment is pushed"]
     pub(super) const fn new(f: &'f mut fmt::Formatter<'buf>, lead: &'static str) -> Self {
-        Self { f, lead }
+        Self {
+            f,
+            lead,
+            separator: SEPARATOR,
+        }
+    }
+
+    /// Starts a segment whose words are separated by spaces.
+    #[must_use = "returns a joiner; nothing is written until a word is pushed"]
+    pub(super) const fn words(f: &'f mut fmt::Formatter<'buf>) -> Self {
+        Self {
+            f,
+            lead: "",
+            separator: WORD_SEPARATOR,
+        }
     }
 
     /// Writes `segment` if present.
@@ -111,7 +128,7 @@ impl<'f, 'buf> Joiner<'f, 'buf> {
             return Ok(());
         };
         write!(self.f, "{}{segment}", self.lead)?;
-        self.lead = SEPARATOR;
+        self.lead = self.separator;
 
         Ok(())
     }

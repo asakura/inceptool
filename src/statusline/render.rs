@@ -2,10 +2,13 @@
 
 use super::bar::ContextBar;
 use super::diff::Changes;
+use super::repo::Repo;
 use super::segment::{
-    AgentName, Limit, LinesChanged, ModelName, SessionCost, SessionId, VimMode, WorktreeName,
+    AgentName, GitSummary, Limit, ModelName, SessionCost, SessionId, VimMode, WorktreeName,
 };
 use super::style::{Color, Joiner, Painted};
+
+use crate::config::project_dirs;
 
 use inceptool_driver_claude::statusline::StatusLineInput;
 
@@ -15,6 +18,9 @@ use std::fmt;
 use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The directory under the cache dir that holds the git call caches.
+const CACHE_DIR: &str = "statusline";
 
 /// What the status line shows beyond its defaults.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,7 +37,7 @@ pub struct StatusLine<'a> {
     input: &'a StatusLineInput<'a>,
     now: u64,
     options: Options,
-    changes: Option<Changes>,
+    repo: Repo,
 }
 
 impl<'a> StatusLine<'a> {
@@ -42,14 +48,18 @@ impl<'a> StatusLine<'a> {
             input,
             now,
             options,
-            changes: None,
+            repo: Repo {
+                changes: None,
+                slow: false,
+            },
         }
     }
 
-    /// Shows `changes` in place of the payload's line counters, when given.
+    /// Shows what git reports about the session's repository. Its line counts
+    /// replace the payload's counters where git could tell.
     #[must_use = "returns the updated value; the original is unchanged"]
-    pub const fn with_changes(mut self, changes: Option<Changes>) -> Self {
-        self.changes = changes;
+    pub const fn with_repo(mut self, repo: Repo) -> Self {
+        self.repo = repo;
         self
     }
 }
@@ -65,7 +75,7 @@ impl fmt::Display for StatusLine<'_> {
             .cost
             .then(|| SessionCost::new(input.cost))
             .flatten();
-        let changes = self.changes.or_else(|| input.cost.map(Changes::from_cost));
+        let counters = input.cost.map(Changes::from_cost);
 
         let mut summary = Joiner::new(f, "");
         summary.push(Some(model))?;
@@ -73,7 +83,7 @@ impl fmt::Display for StatusLine<'_> {
         summary.push(Limit::five_hour(limits, self.now))?;
         summary.push(Limit::week(limits, self.now))?;
         summary.push(cost)?;
-        summary.push(changes.and_then(LinesChanged::new))?;
+        summary.push(GitSummary::new(self.repo, counters))?;
         summary.push(SessionId::new(input.session_id.as_ref()))?;
 
         let mut extras = Joiner::new(f, "\n");
@@ -100,11 +110,11 @@ pub fn run(options: Options) -> Result<()> {
 
     match StatusLineInput::from_json(&json) {
         Ok(input) => {
-            let changes = input
-                .cwd
-                .as_ref()
-                .and_then(|cwd| Changes::from_git(Path::new(cwd.as_str())));
-            let status = StatusLine::new(&input, now, options).with_changes(changes);
+            let cache_root = project_dirs().map(|dirs| dirs.cache_dir().join(CACHE_DIR));
+            let repo = input.cwd.as_ref().map_or_else(Repo::default, |cwd| {
+                Repo::read(Path::new(cwd.as_str()), now, cache_root.as_deref())
+            });
+            let status = StatusLine::new(&input, now, options).with_repo(repo);
 
             writeln!(stdout, "{status}")
         }
@@ -340,16 +350,23 @@ mod tests {
         }
 
         #[rstest]
-        #[case::replaces_counters(Changes { added: 2, removed: 1 }, " \u{2503} +2 -1")]
-        #[case::clean_tree(Changes::default(), "")]
-        fn git_changes(#[case] changes: Changes, #[case] rest: &str) -> Result<(), TestError> {
+        #[case::replaces_counters(Some(Changes { added: 2, removed: 1 }), false, " \u{2503} +2 -1")]
+        #[case::clean_tree(Some(Changes::default()), false, "")]
+        #[case::counters_without_git(None, false, " \u{2503} +9")]
+        #[case::slow(Some(Changes { added: 2, removed: 0 }), true, " \u{2503} +2 \u{29d7}")]
+        #[case::slow_clean(Some(Changes::default()), true, " \u{2503} \u{29d7}")]
+        fn git_summary(
+            #[case] changes: Option<Changes>,
+            #[case] slow: bool,
+            #[case] rest: &str,
+        ) -> Result<(), TestError> {
             let input = StatusLineInput::from_json(r#"{"cost":{"total_lines_added":9}}"#)?;
             let status = StatusLine::new(&input, NOW, Options::default());
             let mut expected = ["Claude", BAR].join(" \u{2503} ");
             expected.push_str(rest);
 
             assert_eq!(
-                strip_ansi(&status.with_changes(Some(changes)).to_string()),
+                strip_ansi(&status.with_repo(Repo { changes, slow }).to_string()),
                 expected
             );
             Ok(())

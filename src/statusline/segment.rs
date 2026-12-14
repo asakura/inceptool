@@ -7,10 +7,11 @@
 //!
 //! A rate limit appears only once its window is used enough: five-hour from 20%
 //! (80% left), weekly from 40% (60% left). Its countdown shows and hides with
-//! it.
+//! it. The git summary also shows when it has nothing but its slow mark.
 
 use super::diff::Changes;
-use super::style::{Color, Painted};
+use super::repo::Repo;
+use super::style::{Color, Joiner, Painted};
 
 use inceptool_driver_claude::statusline::{
     Agent, Cost, Model, RateLimitWindow, RateLimits, Text, Vim, Worktree,
@@ -25,6 +26,8 @@ const PCT_STEPS: f64 = 10.0;
 const SECS_PER_MINUTE: u64 = 60;
 const SECS_PER_HOUR: u64 = 3_600;
 const SECS_PER_DAY: u64 = 86_400;
+/// Marks a git summary that may be out of date because git was slow.
+const SLOW_MARK: &str = "\u{29d7}";
 
 /// The model in use.
 #[derive(Debug, Clone, Copy)]
@@ -41,9 +44,13 @@ pub(super) struct Limit {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SessionCost(f64);
 
-/// Lines of code added and removed, at least one of them non-zero.
+/// What git reports about the repository: lines added and removed, and a mark
+/// when git was slow.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct LinesChanged(Changes);
+pub(super) struct GitSummary {
+    changes: Changes,
+    slow: bool,
+}
 
 /// The session identifier.
 #[derive(Debug, Clone, Copy)]
@@ -67,6 +74,10 @@ pub(super) struct WorktreeName<'a> {
 /// A percentage rounded to one decimal place, with its `%` sign.
 #[derive(Debug, Clone, Copy)]
 struct Percent(f64);
+
+/// A count with its sign, such as `+3`.
+#[derive(Debug, Clone, Copy)]
+struct Signed(char, u64);
 
 /// A span of seconds, shown as whole days or as `h:mm`.
 #[derive(Debug, Clone, Copy)]
@@ -118,10 +129,17 @@ impl SessionCost {
     }
 }
 
-impl LinesChanged {
-    #[must_use = "returns the segment only when lines changed"]
-    pub(super) fn new(changes: Changes) -> Option<Self> {
-        (changes != Changes::default()).then_some(Self(changes))
+impl GitSummary {
+    /// Takes `changes` in place of the repository's own, when git could not
+    /// count them.
+    #[must_use = "returns the segment only when there is something to show"]
+    pub(super) fn new(repo: Repo, changes: Option<Changes>) -> Option<Self> {
+        let changes = repo.changes.or(changes).unwrap_or_default();
+
+        (changes != Changes::default() || repo.slow).then_some(Self {
+            changes,
+            slow: repo.slow,
+        })
     }
 }
 
@@ -192,24 +210,20 @@ impl fmt::Display for SessionCost {
     }
 }
 
-impl fmt::Display for LinesChanged {
+impl fmt::Display for GitSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Changes { added, removed } = self.0;
+        let Changes { added, removed } = self.changes;
+        let mut words = Joiner::words(f);
 
-        if added > 0 {
-            let text = format_args!("+{added}");
+        words.push((added > 0).then(|| Painted::new(Color::Green, Signed('+', added))))?;
+        words.push((removed > 0).then(|| Painted::new(Color::Red, Signed('-', removed))))?;
+        words.push(self.slow.then(|| Painted::new(Color::Yellow, SLOW_MARK)))
+    }
+}
 
-            write!(f, "{}", Painted::new(Color::Green, text))?;
-        }
-
-        if removed > 0 {
-            let gap = if added > 0 { " " } else { "" };
-            let text = format_args!("-{removed}");
-
-            write!(f, "{gap}{}", Painted::new(Color::Red, text))?;
-        }
-
-        Ok(())
+impl fmt::Display for Signed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.0, self.1)
     }
 }
 

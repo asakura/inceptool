@@ -15,12 +15,11 @@
 //! whatever directory the session is in, so the diff and textconv programs a
 //! repository can configure are turned off.
 
-use super::git;
+use super::git::Git;
 
 use inceptool_driver_claude::statusline::Cost;
 
-use std::path::Path;
-
+const DIFF_CALL: &str = "diff";
 const DIFF_ARGS: [&str; 5] = [
     "diff",
     "--numstat",
@@ -48,11 +47,11 @@ impl Changes {
         }
     }
 
-    /// Counts uncommitted changes to tracked files in the repository at `dir`.
+    /// Counts uncommitted changes to tracked files in the repository `git`
+    /// runs in.
     #[must_use = "returns the counted lines, if git could tell"]
-    pub(super) fn from_git(dir: &Path) -> Option<Self> {
-        git::run(dir, &DIFF_ARGS)
-            .output
+    pub(super) fn from_git(git: &mut Git<'_, '_>) -> Option<Self> {
+        git.call(DIFF_CALL, &DIFF_ARGS)
             .map(|numstat| Self::from_numstat(&numstat))
     }
 
@@ -79,8 +78,12 @@ impl Changes {
 mod tests {
     use super::*;
 
+    use crate::statusline::cache::Cache;
+    use crate::statusline::git;
+
     use rstest::rstest;
 
+    use std::path::Path;
     use std::{fs, io};
 
     #[derive(thiserror::Error, Debug)]
@@ -98,6 +101,11 @@ mod tests {
         } else {
             Err(TestError::Failure(args.join(" ")))
         }
+    }
+
+    /// Counts the changes in `dir` with an empty cache.
+    fn count(dir: &Path) -> Option<Changes> {
+        Changes::from_git(&mut Git::new(dir, 0, Cache::default()))
     }
 
     mod from_numstat {
@@ -127,7 +135,7 @@ mod tests {
             fs::write(&file, "one\nTWO\nthree\n")?;
 
             assert_eq!(
-                Changes::from_git(dir.path()),
+                count(dir.path()),
                 Some(Changes {
                     added: 2,
                     removed: 1
@@ -140,7 +148,7 @@ mod tests {
         fn none_outside_a_repository() -> Result<(), TestError> {
             let dir = tempfile::TempDir::new()?;
 
-            assert_eq!(Changes::from_git(dir.path()), None);
+            assert_eq!(count(dir.path()), None);
             Ok(())
         }
     }
