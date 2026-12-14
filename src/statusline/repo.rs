@@ -1,6 +1,7 @@
 //! # Repository State Architecture
 //!
-//! Gathers what git reports about the session's directory for one refresh.
+//! Gathers what git reports about the session's directory for one refresh:
+//! what is checked out, how far it is from its upstream and what changed.
 //!
 //! ## Core Design
 //!
@@ -19,6 +20,7 @@
 //!
 //! Without a cache root every call runs and nothing is remembered.
 
+use super::branch::{Head, Upstream};
 use super::cache::{Cache, CacheFile};
 use super::diff::Changes;
 use super::git::Git;
@@ -26,8 +28,12 @@ use super::git::Git;
 use std::path::Path;
 
 /// What git reports about the session's repository.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Repo {
+    /// What is checked out, if git could tell.
+    pub head: Option<Head>,
+    /// How far the branch is from its upstream, if it has one.
+    pub upstream: Option<Upstream>,
     /// Uncommitted lines added and removed, if git could tell.
     pub changes: Option<Changes>,
     /// Whether a git call was slow, so the state may be out of date.
@@ -45,6 +51,8 @@ impl Repo {
         let mut git = Git::new(dir, now, cache);
 
         let repo = Self {
+            head: Head::from_git(&mut git),
+            upstream: Upstream::from_git(&mut git),
             changes: Changes::from_git(&mut git),
             slow: git.is_slow(),
         };

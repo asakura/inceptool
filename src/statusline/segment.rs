@@ -9,6 +9,7 @@
 //! (80% left), weekly from 40% (60% left). Its countdown shows and hides with
 //! it. The git summary also shows when it has nothing but its slow mark.
 
+use super::branch::{Head, Upstream};
 use super::diff::Changes;
 use super::repo::Repo;
 use super::style::{Color, Joiner, Painted};
@@ -26,6 +27,12 @@ const PCT_STEPS: f64 = 10.0;
 const SECS_PER_MINUTE: u64 = 60;
 const SECS_PER_HOUR: u64 = 3_600;
 const SECS_PER_DAY: u64 = 86_400;
+/// Put before the branch name.
+const BRANCH_MARK: &str = "\u{e0a0}";
+/// Put before the commits only on the branch.
+const AHEAD_MARK: char = '\u{2191}';
+/// Put before the commits only on the upstream.
+const BEHIND_MARK: char = '\u{2193}';
 /// Marks a git summary that may be out of date because git was slow.
 const SLOW_MARK: &str = "\u{29d7}";
 
@@ -44,10 +51,13 @@ pub(super) struct Limit {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct SessionCost(f64);
 
-/// What git reports about the repository: lines added and removed, and a mark
-/// when git was slow.
+/// What git reports about the repository: the branch unless it is the
+/// default one, how far it is from its upstream, lines added and removed, and
+/// a mark when git was slow.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct GitSummary {
+pub(super) struct GitSummary<'a> {
+    branch: Option<&'a str>,
+    upstream: Upstream,
     changes: Changes,
     slow: bool,
 }
@@ -78,6 +88,10 @@ struct Percent(f64);
 /// A count with its sign, such as `+3`.
 #[derive(Debug, Clone, Copy)]
 struct Signed(char, u64);
+
+/// A mark and the text it labels, separated by a space.
+#[derive(Debug, Clone, Copy)]
+struct Labeled<'a>(&'static str, &'a str);
 
 /// A span of seconds, shown as whole days or as `h:mm`.
 #[derive(Debug, Clone, Copy)]
@@ -129,17 +143,34 @@ impl SessionCost {
     }
 }
 
-impl GitSummary {
-    /// Takes `changes` in place of the repository's own, when git could not
-    /// count them.
+impl<'a> GitSummary<'a> {
+    /// Takes `counters` in place of the repository's line counts, when git
+    /// could not count them.
     #[must_use = "returns the segment only when there is something to show"]
-    pub(super) fn new(repo: Repo, changes: Option<Changes>) -> Option<Self> {
-        let changes = repo.changes.or(changes).unwrap_or_default();
+    pub(super) fn new(repo: Option<&'a Repo>, counters: Option<Changes>) -> Option<Self> {
+        let summary = Self {
+            branch: repo
+                .and_then(|repo| repo.head.as_ref())
+                .and_then(Head::shown),
+            upstream: repo.and_then(|repo| repo.upstream).unwrap_or_default(),
+            changes: repo
+                .and_then(|repo| repo.changes)
+                .or(counters)
+                .unwrap_or_default(),
+            slow: repo.is_some_and(|repo| repo.slow),
+        };
+        let shows = summary.branch.is_some()
+            || summary.upstream != Upstream::default()
+            || summary.changes != Changes::default()
+            || summary.slow;
 
-        (changes != Changes::default() || repo.slow).then_some(Self {
-            changes,
-            slow: repo.slow,
-        })
+        shows.then_some(summary)
+    }
+
+    /// The branch or commit shown, if any.
+    #[must_use = "returns the branch shown"]
+    pub(super) const fn branch(self) -> Option<&'a str> {
+        self.branch
     }
 }
 
@@ -165,13 +196,19 @@ impl<'a> AgentName<'a> {
 }
 
 impl<'a> WorktreeName<'a> {
+    /// Leaves out the worktree's branch when it is `shown_branch`, which the
+    /// first line already shows.
     #[must_use = "returns the segment only when in a worktree"]
-    pub(super) fn new(worktree: Option<&'a Worktree<'_>>) -> Option<Self> {
+    pub(super) fn new(
+        worktree: Option<&'a Worktree<'_>>,
+        shown_branch: Option<&str>,
+    ) -> Option<Self> {
         let worktree = worktree?;
 
         Some(Self {
             name: non_empty(worktree.name.as_ref())?,
-            branch: non_empty(worktree.branch.as_ref()),
+            branch: non_empty(worktree.branch.as_ref())
+                .filter(|&branch| Some(branch) != shown_branch),
         })
     }
 }
@@ -210,14 +247,27 @@ impl fmt::Display for SessionCost {
     }
 }
 
-impl fmt::Display for GitSummary {
+impl fmt::Display for GitSummary<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Changes { added, removed } = self.changes;
+        let Upstream { ahead, behind } = self.upstream;
         let mut words = Joiner::words(f);
 
+        words.push(
+            self.branch
+                .map(|branch| Painted::new(Color::Mauve, Labeled(BRANCH_MARK, branch))),
+        )?;
+        words.push((ahead > 0).then(|| Painted::new(Color::Teal, Signed(AHEAD_MARK, ahead))))?;
+        words.push((behind > 0).then(|| Painted::new(Color::Teal, Signed(BEHIND_MARK, behind))))?;
         words.push((added > 0).then(|| Painted::new(Color::Green, Signed('+', added))))?;
         words.push((removed > 0).then(|| Painted::new(Color::Red, Signed('-', removed))))?;
         words.push(self.slow.then(|| Painted::new(Color::Yellow, SLOW_MARK)))
+    }
+}
+
+impl fmt::Display for Labeled<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.0, self.1)
     }
 }
 

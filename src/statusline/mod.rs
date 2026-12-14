@@ -17,12 +17,14 @@
 //! - `repo` gathers what git reports for one refresh,
 //! - `git` runs git with a deadline and backs off from slow calls,
 //! - `cache` remembers git calls across refreshes,
+//! - `branch` tells what is checked out and how far it is from upstream,
 //! - `diff` counts the changed lines.
 //!
 //! ## Flow
 //!
 //! 1. **First line**: model, context bar, five-hour and weekly usage with the
-//!    time until each resets, cost, lines changed and session id.
+//!    time until each resets, cost, git summary (branch, distance from
+//!    upstream, lines changed) and session id.
 //! 2. **Second line**: vim mode, agent and worktree, when any is present.
 //!
 //! ## Edge Cases
@@ -31,6 +33,7 @@
 //! successfully, since Claude Code hides the output of a failed command.
 
 mod bar;
+mod branch;
 mod cache;
 mod diff;
 mod git;
