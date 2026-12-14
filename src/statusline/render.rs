@@ -126,8 +126,9 @@ mod tests {
     use rstest::rstest;
 
     const NOW: u64 = 1_000_000;
-    /// The visible text of an empty context bar.
-    const BAR: &str = "                                                ";
+    /// The visible text of an empty context bar, marked where the red part
+    /// starts.
+    const BAR: &str = "                                    \u{2503}           ";
 
     #[derive(thiserror::Error, Debug)]
     enum TestError {
@@ -171,14 +172,12 @@ mod tests {
             .ok_or_else(|| TestError::Failure("line missing".to_owned()))
     }
 
-    /// Maps each bar cell to its zone letter (`g`, `y`, `r`), upper case when
-    /// the cell has the bright background.
+    /// Maps each bar cell to its color letter (`g`, `r`), upper case when the
+    /// cell has the bright background.
     fn cells(json: &str) -> Result<String, TestError> {
-        const BACKGROUNDS: [(&str, char); 6] = [
+        const BACKGROUNDS: [(&str, char); 4] = [
             ("48;2;166;209;137m", 'G'),
             ("48;2;81;89;109m", 'g'),
-            ("48;2;229;200;144m", 'Y'),
-            ("48;2;102;96;92m", 'y'),
             ("48;2;231;130;132m", 'R'),
             ("48;2;103;75;89m", 'r'),
         ];
@@ -300,21 +299,21 @@ mod tests {
             Ok(())
         }
 
-        /// Cell counts are `(bright green, dim green, bright yellow, dim
-        /// yellow, bright red, dim red)`.
+        /// Cell counts are `(bright green, dim green, bright red, dim red)`.
         #[rstest]
-        #[case::empty(0, [0, 24, 1, 11, 1, 11])]
-        #[case::partial(60_000, [14, 10, 1, 11, 1, 11])]
-        #[case::compact(120_000, [24, 0, 4, 8, 1, 11])]
-        #[case::compact_now(165_000, [24, 0, 12, 0, 3, 9])]
-        #[case::overfull(400_000, [24, 0, 12, 0, 12, 0])]
-        fn bar_fill(#[case] tokens: u32, #[case] counts: [usize; 6]) -> Result<(), TestError> {
+        #[case::empty(0, [0, 48, 0, 0])]
+        #[case::partial(60_000, [14, 34, 0, 0])]
+        #[case::compact(120_000, [28, 20, 0, 0])]
+        #[case::almost_compact_now(149_999, [35, 13, 0, 0])]
+        #[case::compact_now(165_000, [36, 0, 3, 9])]
+        #[case::overfull(400_000, [36, 0, 12, 0])]
+        fn bar_fill(#[case] tokens: u32, #[case] counts: [usize; 4]) -> Result<(), TestError> {
             let mut json = String::from(r#"{"context_window":{"total_input_tokens":"#);
             json.push_str(&tokens.to_string());
             json.push_str("}}");
 
             let bar = cells(&json)?;
-            let actual = ['G', 'g', 'Y', 'y', 'R', 'r'].map(|zone| bar.matches(zone).count());
+            let actual = ['G', 'g', 'R', 'r'].map(|zone| bar.matches(zone).count());
 
             assert_eq!(actual, counts);
             Ok(())

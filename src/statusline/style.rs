@@ -20,11 +20,11 @@ pub(super) enum Color {
     Overlay,
 }
 
-/// The parts of the context bar, from roomy to overdue.
+/// The colors of the context bar: one for the whole bar, red for the part past
+/// the last limit once it is reached.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Zone {
     Safe,
-    Compact,
     CompactNow,
 }
 
@@ -77,8 +77,6 @@ impl Zone {
         match (self, filled) {
             (Self::Safe, true) => "\u{1b}[1;38;2;48;52;70;48;2;166;209;137m",
             (Self::Safe, false) => "\u{1b}[1;38;2;166;209;137;48;2;81;89;109m",
-            (Self::Compact, true) => "\u{1b}[1;38;2;48;52;70;48;2;229;200;144m",
-            (Self::Compact, false) => "\u{1b}[1;38;2;229;200;144;48;2;102;96;92m",
             (Self::CompactNow, true) => "\u{1b}[1;38;2;48;52;70;48;2;231;130;132m",
             (Self::CompactNow, false) => "\u{1b}[1;38;2;231;130;132;48;2;103;75;89m",
         }
