@@ -208,7 +208,7 @@ impl Stage for PreCommitRunnerStage {
 
         let rel_file_path = Path::new(file_path)
             .strip_prefix(config_root)
-            .map_or_else(|_| Cow::Borrowed(file_path), |p| p.to_string_lossy());
+            .map_or(Cow::Borrowed(file_path), |p| p.to_string_lossy());
 
         let mut outcome = RunOutcome::default();
 
