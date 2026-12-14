@@ -33,6 +33,8 @@ const BRANCH_MARK: &str = "\u{e0a0}";
 const AHEAD_MARK: char = '\u{2191}';
 /// Put before the commits only on the upstream.
 const BEHIND_MARK: char = '\u{2193}';
+/// Put before the number of untracked files.
+const UNTRACKED_MARK: char = '?';
 /// Marks a git summary that may be out of date because git was slow.
 const SLOW_MARK: &str = "\u{29d7}";
 
@@ -52,13 +54,14 @@ pub(super) struct Limit {
 pub(super) struct SessionCost(f64);
 
 /// What git reports about the repository: the branch unless it is the
-/// default one, how far it is from its upstream, lines added and removed, and
-/// a mark when git was slow.
+/// default one, how far it is from its upstream, lines added and removed, the
+/// number of untracked files, and a mark when git was slow.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct GitSummary<'a> {
     branch: Option<&'a str>,
     upstream: Upstream,
     changes: Changes,
+    untracked: u64,
     slow: bool,
 }
 
@@ -157,11 +160,13 @@ impl<'a> GitSummary<'a> {
                 .and_then(|repo| repo.changes)
                 .or(counters)
                 .unwrap_or_default(),
+            untracked: repo.and_then(|repo| repo.untracked).unwrap_or_default(),
             slow: repo.is_some_and(|repo| repo.slow),
         };
         let shows = summary.branch.is_some()
             || summary.upstream != Upstream::default()
             || summary.changes != Changes::default()
+            || summary.untracked > 0
             || summary.slow;
 
         shows.then_some(summary)
@@ -261,6 +266,10 @@ impl fmt::Display for GitSummary<'_> {
         words.push((behind > 0).then(|| Painted::new(Color::Teal, Signed(BEHIND_MARK, behind))))?;
         words.push((added > 0).then(|| Painted::new(Color::Green, Signed('+', added))))?;
         words.push((removed > 0).then(|| Painted::new(Color::Red, Signed('-', removed))))?;
+        words.push(
+            (self.untracked > 0)
+                .then(|| Painted::new(Color::Overlay, Signed(UNTRACKED_MARK, self.untracked))),
+        )?;
         words.push(self.slow.then(|| Painted::new(Color::Yellow, SLOW_MARK)))
     }
 }

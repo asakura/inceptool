@@ -1,6 +1,7 @@
 //! # Working Tree Changes
 //!
-//! Counts the lines changed in the session's directory since the last commit.
+//! Counts the lines changed in the session's directory since the last commit,
+//! and the files git does not track yet.
 //!
 //! ## Core Design
 //!
@@ -10,7 +11,9 @@
 //!
 //! ## Edge Cases
 //!
-//! Untracked and binary files are not counted. Outside a repository, before the
+//! Untracked and binary files add no lines; untracked files are counted on
+//! their own, with a directory holding only untracked files counted once and
+//! ignored files left out. Outside a repository, before the
 //! first commit, or without `git`, there is no answer. The command runs in
 //! whatever directory the session is in, so the diff and textconv programs a
 //! repository can configure are turned off.
@@ -19,6 +22,14 @@ use super::git::Git;
 
 use inceptool_driver_claude::statusline::Cost;
 
+const UNTRACKED_CALL: &str = "untracked";
+const UNTRACKED_ARGS: [&str; 5] = [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "--directory",
+    "--no-empty-directory",
+];
 const DIFF_CALL: &str = "diff";
 const DIFF_ARGS: [&str; 5] = [
     "diff",
@@ -74,6 +85,14 @@ impl Changes {
     }
 }
 
+/// Counts the files git does not track yet in the repository `git` runs in.
+#[must_use = "returns the count, if git could tell"]
+pub(super) fn untracked(git: &mut Git<'_, '_>) -> Option<u64> {
+    let listing = git.call(UNTRACKED_CALL, &UNTRACKED_ARGS)?;
+
+    u64::try_from(listing.lines().count()).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +125,32 @@ mod tests {
     /// Counts the changes in `dir` with an empty cache.
     fn count(dir: &Path) -> Option<Changes> {
         Changes::from_git(&mut Git::new(dir, 0, Cache::default()))
+    }
+
+    mod untracked {
+        use super::*;
+
+        #[rstest]
+        #[case::none(&[], 0)]
+        #[case::files(&["a.txt", "b.txt"], 2)]
+        #[case::directory_once(&["new/a.txt", "new/b.txt"], 1)]
+        #[case::ignored(&[".gitignore", "build/out.o"], 1)]
+        fn counts_files(#[case] files: &[&str], #[case] expected: u64) -> Result<(), TestError> {
+            let dir = tempfile::TempDir::new()?;
+            git(dir.path(), &["init", "--quiet"])?;
+            for file in files {
+                let path = dir.path().join(file);
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(path, "build/\n")?;
+            }
+
+            let count = untracked(&mut Git::new(dir.path(), 0, Cache::default()));
+
+            assert_eq!(count, Some(expected));
+            Ok(())
+        }
     }
 
     mod from_numstat {
