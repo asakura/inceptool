@@ -53,7 +53,8 @@ Commands:
   bar labelled at 100k (`compact`) and marked with `┃` at 150k (`COMPACT NOW`,
   red once reached) tokens, five-hour
   usage (once 80% or less is left) and weekly usage (once 60% or less is left)
-  with the time until each resets, uncommitted lines added and removed, and
+  with the time until each resets, uncommitted lines added and removed (marked
+  `⧗` while git is too slow to ask on every refresh), and
   session id, plus vim mode, agent and worktree on a second line. `--cost` adds
   the session cost and `--model-version` keeps the version in the model name.
   Colors are Catppuccin Frappé. Enable it in

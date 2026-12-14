@@ -1,7 +1,7 @@
 //! # Git Calls Architecture
 //!
-//! Runs the `git` program for the status line and measures how long each call
-//! takes.
+//! Runs the `git` program for the status line, measures how long each call
+//! takes and stops running calls that were slow for a while.
 //!
 //! ## Core Design
 //!
@@ -11,14 +11,27 @@
 //! repository, from running the fsmonitor, diff and textconv programs the
 //! repository can configure, and from fetching objects a partial clone lacks.
 //!
+//!
+//! [`Git`] remembers each call in the repository's cache: a call that took
+//! [`SLOW`] or longer is not run again until its backoff ends, and its last
+//! output is used in the meantime. The status line marks itself slow whenever
+//! that happens, since what it shows may be out of date.
+//!
 //! ## Flow
 //!
-//! 1. **Spawn**: `git -C <dir>` with the caller's arguments, stdin and stderr
+//! 1. **Skip**: a call that is still backing off, or that comes after the
+//!    calls of this refresh have taken [`SLOW`] together, returns its cached
+//!    output. Only the first starts a backoff; the second is tried again on
+//!    the next refresh, so a refresh takes about [`SLOW`] plus one call at
+//!    most when git is slow throughout.
+//! 2. **Spawn**: `git -C <dir>` with the caller's arguments, stdin and stderr
 //!    closed.
-//! 2. **Read**: a thread reads stdout to its end, so a large output cannot fill
+//! 3. **Read**: a thread reads stdout to its end, so a large output cannot fill
 //!    the pipe while the caller waits.
-//! 3. **Wait**: the output counts once stdout closes and git exits with
+//! 4. **Wait**: the output counts once stdout closes and git exits with
 //!    success, all before [`DEADLINE`].
+//! 5. **Remember**: a fast call clears its backoff; a slow one starts or
+//!    doubles it and keeps the previous output if it has none of its own.
 //!
 //! ## Edge Cases
 //!
@@ -26,6 +39,9 @@
 //! killed, a program git started may keep stdout open; its reader thread is
 //! left behind and ends with the process.
 
+use super::cache::{Cache, Entry};
+
+use std::borrow::Cow;
 use std::io::{self, Read as _};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -34,6 +50,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const GIT_BINARY: &str = "git";
+/// How long a call may take before it counts as slow.
+const SLOW: Duration = Duration::from_secs(1);
 /// How long a call may run before it is killed.
 const DEADLINE: Duration = Duration::from_secs(5);
 /// Variables that would point git somewhere other than the given directory.
@@ -51,6 +69,97 @@ pub(super) struct Run {
     pub output: Option<String>,
     /// Time from spawning git until it exited or was killed.
     pub elapsed: Duration,
+}
+
+/// Runs git calls in one directory through the cache, noting slow ones.
+#[derive(Debug)]
+pub(super) struct Git<'d, 'c> {
+    dir: &'d Path,
+    now: u64,
+    cache: Cache<'c>,
+    changed: bool,
+    slow: bool,
+    /// Time the calls of this refresh have taken so far.
+    spent: Duration,
+}
+
+impl<'d, 'c> Git<'d, 'c> {
+    /// Prepares calls in `dir` at Unix time `now`, starting from `cache`.
+    #[must_use = "returns the caller; nothing runs until a call is made"]
+    pub(super) const fn new(dir: &'d Path, now: u64, cache: Cache<'c>) -> Self {
+        Self {
+            dir,
+            now,
+            cache,
+            changed: false,
+            slow: false,
+            spent: Duration::ZERO,
+        }
+    }
+
+    /// Runs the call `name` with `args`, or returns its cached output while it
+    /// is backing off.
+    #[must_use = "returns the output of the call"]
+    pub(super) fn call(&mut self, name: &'static str, args: &[&str]) -> Option<String> {
+        self.call_with(name, args, run)
+    }
+
+    /// [`Self::call`] with `runner` in place of git.
+    #[must_use = "returns the output of the call"]
+    fn call_with<R>(&mut self, name: &'static str, args: &[&str], runner: R) -> Option<String>
+    where
+        R: FnOnce(&Path, &[&str]) -> Run,
+    {
+        let previous = self.cache.get(name);
+
+        if self.spent >= SLOW || previous.is_some_and(|entry| entry.waits_at(self.now)) {
+            tracing::trace!(git_call = name, "slow git call skipped");
+            self.slow = true;
+            return previous?.output.as_deref().map(str::to_owned);
+        }
+
+        let run = runner(self.dir, args);
+        self.spent = self.spent.saturating_add(run.elapsed);
+        let elapsed = run.elapsed;
+        let fresh = run.output.map(Cow::Owned);
+
+        let entry = if elapsed >= SLOW {
+            tracing::debug!(
+                git_call = name,
+                elapsed_ms = elapsed.as_millis(),
+                "slow git call"
+            );
+            self.slow = true;
+            let backoff_secs = Entry::next_backoff(previous);
+
+            Entry {
+                output: fresh.or_else(|| previous?.output.clone()),
+                backoff_secs,
+                retry_at: self.now.saturating_add(backoff_secs),
+            }
+        } else {
+            Entry::fast(fresh)
+        };
+
+        let output = entry.output.as_deref().map(str::to_owned);
+        if self.cache.set(name, entry) {
+            self.changed = true;
+        }
+
+        output
+    }
+
+    /// Whether any call was slow or skipped, so its output may be out of date.
+    #[must_use = "returns whether the output may be out of date"]
+    pub(super) const fn is_slow(&self) -> bool {
+        self.slow
+    }
+
+    /// Returns the cache, if any call changed it.
+    #[must_use = "returns the cache to write back"]
+    pub(super) fn into_changed(self) -> Option<Cache<'c>> {
+        self.changed.then_some(self.cache)
+    }
 }
 
 /// Runs git with `args` in `dir`, killing it after [`DEADLINE`].
@@ -173,6 +282,118 @@ mod tests {
         Io(#[from] io::Error),
         #[error("Test failure: {0}")]
         Failure(String),
+    }
+
+    /// Starts a cache with `entry` for the call `name`.
+    fn cache_with(name: &'static str, entry: Entry<'static>) -> Cache<'static> {
+        let mut cache = Cache::default();
+        cache.set(name, entry);
+        cache
+    }
+
+    /// A runner that reports `output` after `elapsed`.
+    const fn stub_run(
+        output: Option<&'static str>,
+        elapsed: Duration,
+    ) -> impl FnOnce(&Path, &[&str]) -> Run {
+        move |_, _| Run {
+            output: output.map(str::to_owned),
+            elapsed,
+        }
+    }
+
+    mod git {
+        use super::*;
+
+        const NOW: u64 = 1_000;
+        const CALL: &str = "call";
+        const FAST: Duration = Duration::from_millis(10);
+
+        #[rstest]
+        #[case::fast_first(None, FAST, Some("new"), false)]
+        #[case::fast_after_slow(Some(Entry { output: Some(Cow::Borrowed("old")), backoff_secs: 30, retry_at: NOW }), FAST, Some("new"), false)]
+        #[case::slow_first(None, SLOW, Some("new"), true)]
+        #[case::killed_keeps_old(
+            Some(Entry::fast(Some(Cow::Borrowed("old")))),
+            DEADLINE,
+            Some("old"),
+            true
+        )]
+        #[case::backing_off(Some(Entry { output: Some(Cow::Borrowed("old")), backoff_secs: 30, retry_at: NOW + 1 }), FAST, Some("old"), true)]
+        fn call(
+            #[case] before: Option<Entry<'static>>,
+            #[case] elapsed: Duration,
+            #[case] output: Option<&str>,
+            #[case] slow: bool,
+        ) {
+            let killed = elapsed >= DEADLINE;
+            let cache = before.map_or_else(Cache::default, |entry| cache_with(CALL, entry));
+            let mut git = Git::new(Path::new("/repo"), NOW, cache);
+
+            let run = stub_run((!killed).then_some("new"), elapsed);
+
+            assert_eq!(
+                (git.call_with(CALL, &[], run).as_deref(), git.is_slow()),
+                (output, slow)
+            );
+        }
+
+        #[rstest]
+        #[case::fast(FAST, 0, 0)]
+        #[case::slow(SLOW, 30, NOW + 30)]
+        fn remembers(
+            #[case] elapsed: Duration,
+            #[case] backoff_secs: u64,
+            #[case] retry_at: u64,
+        ) -> Result<(), TestError> {
+            let mut git = Git::new(Path::new("/repo"), NOW, Cache::default());
+            let _output = git.call_with(CALL, &[], stub_run(Some("out"), elapsed));
+
+            let cache = git
+                .into_changed()
+                .ok_or_else(|| TestError::Failure("cache unchanged".to_owned()))?;
+
+            assert_eq!(
+                cache.get(CALL),
+                Some(&Entry {
+                    output: Some(Cow::Borrowed("out")),
+                    backoff_secs,
+                    retry_at,
+                })
+            );
+            Ok(())
+        }
+
+        #[rstest]
+        fn refresh_budget() {
+            let cache = cache_with(CALL, Entry::fast(Some(Cow::Borrowed("old"))));
+            let mut git = Git::new(Path::new("/repo"), NOW, cache);
+            let _first = git.call_with("first", &[], stub_run(Some("first"), SLOW));
+
+            let second = git.call_with(CALL, &[], stub_run(Some("new"), FAST));
+
+            assert_eq!(second.as_deref(), Some("old"));
+        }
+
+        #[rstest]
+        fn budget_starts_no_backoff() {
+            let mut git = Git::new(Path::new("/repo"), NOW, Cache::default());
+            let _first = git.call_with("first", &[], stub_run(Some("first"), SLOW));
+            let _second = git.call_with(CALL, &[], stub_run(Some("new"), FAST));
+
+            let cache = git.into_changed().unwrap_or_default();
+
+            assert_eq!(cache.get(CALL), None);
+        }
+
+        #[rstest]
+        fn unchanged_cache_is_not_returned() {
+            let cache = cache_with(CALL, Entry::fast(Some(Cow::Borrowed("out"))));
+            let mut git = Git::new(Path::new("/repo"), NOW, cache);
+            let _output = git.call_with(CALL, &[], stub_run(Some("out"), FAST));
+
+            assert_eq!(git.into_changed(), None);
+        }
     }
 
     mod run {
