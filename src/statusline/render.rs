@@ -133,6 +133,7 @@ mod tests {
     use super::*;
 
     use crate::statusline::branch::{Head, Upstream};
+    use crate::statusline::operation::Operation;
 
     use inceptool_driver_claude::error::ClaudeDriverError;
 
@@ -439,6 +440,58 @@ mod tests {
             let status = StatusLine::new(&input, NOW, Options::default()).with_repo(&repo);
 
             assert_eq!(strip_ansi(&status.to_string()), expected);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::none(None, Some(0), "")]
+        #[case::rebase(Some(Operation::Rebase), Some(0), " \u{2503} REBASE")]
+        #[case::conflicts(Some(Operation::Merge), Some(2), " \u{2503} MERGE !2")]
+        fn operation_under_way(
+            #[case] operation: Option<Operation>,
+            #[case] conflicts: Option<u64>,
+            #[case] rest: &str,
+        ) -> Result<(), TestError> {
+            let input = StatusLineInput::from_json("{}")?;
+            let repo = Repo {
+                operation,
+                conflicts,
+                ..Repo::default()
+            };
+            let mut expected = ["Claude", BAR].join(" \u{2503} ");
+            expected.push_str(rest);
+
+            let status = StatusLine::new(&input, NOW, Options::default()).with_repo(&repo);
+
+            assert_eq!(strip_ansi(&status.to_string()), expected);
+            Ok(())
+        }
+
+        #[rstest]
+        fn summary_order() -> Result<(), TestError> {
+            let input = StatusLineInput::from_json("{}")?;
+            let repo = Repo {
+                head: Some(Head::Detached("a1b2c3d".to_owned())),
+                upstream: Some(Upstream {
+                    ahead: 1,
+                    behind: 2,
+                }),
+                operation: Some(Operation::Rebase),
+                conflicts: Some(3),
+                changes: Some(Changes {
+                    added: 4,
+                    removed: 5,
+                }),
+                untracked: Some(6),
+                slow: true,
+            };
+
+            let status = StatusLine::new(&input, NOW, Options::default()).with_repo(&repo);
+
+            assert_eq!(
+                strip_ansi(&status.to_string()).rsplit(" \u{2503} ").next(),
+                Some("\u{e0a0} a1b2c3d \u{2191}1 \u{2193}2 REBASE !3 +4 -5 ?6 \u{29d7}")
+            );
             Ok(())
         }
 

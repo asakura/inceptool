@@ -54,7 +54,8 @@ Commands:
   red once reached) tokens, five-hour
   usage (once 80% or less is left) and weekly usage (once 60% or less is left)
   with the time until each resets, a git summary (the branch unless it is the
-  default one, commits ahead of and behind its upstream, uncommitted lines
+  default one, commits ahead of and behind its upstream, a rebase or merge under way
+  with its files in conflict, uncommitted lines
   added and removed, untracked files; marked `⧗` while git is too slow to ask on every
   refresh), and
   session id, plus vim mode, agent and worktree on a second line. `--cost` adds

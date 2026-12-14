@@ -11,6 +11,7 @@
 
 use super::branch::{Head, Upstream};
 use super::diff::Changes;
+use super::operation::Operation;
 use super::repo::Repo;
 use super::style::{Color, Joiner, Painted};
 
@@ -33,6 +34,8 @@ const BRANCH_MARK: &str = "\u{e0a0}";
 const AHEAD_MARK: char = '\u{2191}';
 /// Put before the commits only on the upstream.
 const BEHIND_MARK: char = '\u{2193}';
+/// Put before the number of files in conflict.
+const CONFLICTS_MARK: char = '!';
 /// Put before the number of untracked files.
 const UNTRACKED_MARK: char = '?';
 /// Marks a git summary that may be out of date because git was slow.
@@ -54,12 +57,15 @@ pub(super) struct Limit {
 pub(super) struct SessionCost(f64);
 
 /// What git reports about the repository: the branch unless it is the
-/// default one, how far it is from its upstream, lines added and removed, the
+/// default one, how far it is from its upstream, any operation under way
+/// and its conflicts, lines added and removed, the
 /// number of untracked files, and a mark when git was slow.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct GitSummary<'a> {
     branch: Option<&'a str>,
     upstream: Upstream,
+    operation: Option<Operation>,
+    conflicts: u64,
     changes: Changes,
     untracked: u64,
     slow: bool,
@@ -156,6 +162,8 @@ impl<'a> GitSummary<'a> {
                 .and_then(|repo| repo.head.as_ref())
                 .and_then(Head::shown),
             upstream: repo.and_then(|repo| repo.upstream).unwrap_or_default(),
+            operation: repo.and_then(|repo| repo.operation),
+            conflicts: repo.and_then(|repo| repo.conflicts).unwrap_or_default(),
             changes: repo
                 .and_then(|repo| repo.changes)
                 .or(counters)
@@ -165,6 +173,8 @@ impl<'a> GitSummary<'a> {
         };
         let shows = summary.branch.is_some()
             || summary.upstream != Upstream::default()
+            || summary.operation.is_some()
+            || summary.conflicts > 0
             || summary.changes != Changes::default()
             || summary.untracked > 0
             || summary.slow;
@@ -264,6 +274,14 @@ impl fmt::Display for GitSummary<'_> {
         )?;
         words.push((ahead > 0).then(|| Painted::new(Color::Teal, Signed(AHEAD_MARK, ahead))))?;
         words.push((behind > 0).then(|| Painted::new(Color::Teal, Signed(BEHIND_MARK, behind))))?;
+        words.push(
+            self.operation
+                .map(|operation| Painted::new(Color::Red, operation)),
+        )?;
+        words.push(
+            (self.conflicts > 0)
+                .then(|| Painted::new(Color::Red, Signed(CONFLICTS_MARK, self.conflicts))),
+        )?;
         words.push((added > 0).then(|| Painted::new(Color::Green, Signed('+', added))))?;
         words.push((removed > 0).then(|| Painted::new(Color::Red, Signed('-', removed))))?;
         words.push(

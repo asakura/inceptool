@@ -18,13 +18,14 @@
 //! - `git` runs git with a deadline and backs off from slow calls,
 //! - `cache` remembers git calls across refreshes,
 //! - `branch` tells what is checked out and how far it is from upstream,
+//! - `operation` tells whether a rebase or merge is under way,
 //! - `diff` counts the changed lines.
 //!
 //! ## Flow
 //!
 //! 1. **First line**: model, context bar, five-hour and weekly usage with the
 //!    time until each resets, cost, git summary (branch, distance from
-//!    upstream, lines changed) and session id.
+//!    upstream, operation under way, lines changed, untracked files) and session id.
 //! 2. **Second line**: vim mode, agent and worktree, when any is present.
 //!
 //! ## Edge Cases
@@ -37,6 +38,7 @@ mod branch;
 mod cache;
 mod diff;
 mod git;
+mod operation;
 mod render;
 mod repo;
 mod segment;
