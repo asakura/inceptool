@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-const SEPARATOR: &str = " | ";
+const SEPARATOR: &str = " \u{2503} ";
 pub(super) const RESET: &str = "\u{1b}[0m";
 /// Usage percentages from which the color turns yellow, then red.
 const WARN_PCT: f64 = 70.0;

@@ -207,15 +207,15 @@ mod tests {
         #[case::model_suffix(r#"{"model":{"display_name":"Opus 4.8 (1M context)"}}"#, "Opus", "")]
         #[case::model_without_version(r#"{"model":{"display_name":"Opus"}}"#, "Opus", "")]
         #[case::model_leading_version(r#"{"model":{"display_name":"3 Opus"}}"#, "3 Opus", "")]
-        #[case::session_id(r#"{"session_id":"xyz123"}"#, "Claude", " | xyz123")]
+        #[case::session_id(r#"{"session_id":"xyz123"}"#, "Claude", " \u{2503} xyz123")]
         #[case::empty_session_id(r#"{"session_id":""}"#, "Claude", "")]
         #[case::cost_hidden(r#"{"cost":{"total_cost_usd":1.0}}"#, "Claude", "")]
-        #[case::lines_added(r#"{"cost":{"total_lines_added":156}}"#, "Claude", " | +156")]
-        #[case::lines_removed(r#"{"cost":{"total_lines_removed":23}}"#, "Claude", " | -23")]
+        #[case::lines_added(r#"{"cost":{"total_lines_added":156}}"#, "Claude", " \u{2503} +156")]
+        #[case::lines_removed(r#"{"cost":{"total_lines_removed":23}}"#, "Claude", " \u{2503} -23")]
         #[case::lines_both(
             r#"{"cost":{"total_lines_added":5,"total_lines_removed":3}}"#,
             "Claude",
-            " | +5 -3"
+            " \u{2503} +5 -3"
         )]
         #[case::five_hour_hidden(
             r#"{"rate_limits":{"five_hour":{"used_percentage":19.9,"resets_at":1002850}}}"#,
@@ -225,22 +225,22 @@ mod tests {
         #[case::five_hour_without_reset(
             r#"{"rate_limits":{"five_hour":{"used_percentage":20}}}"#,
             "Claude",
-            " | 20%"
+            " \u{2503} 20%"
         )]
         #[case::five_hour_hours(
             r#"{"rate_limits":{"five_hour":{"used_percentage":44,"resets_at":1004560}}}"#,
             "Claude",
-            " | 44% \u{21ba} ~1:16"
+            " \u{2503} 44% \u{21ba} ~1:16"
         )]
         #[case::five_hour_minutes(
             r#"{"rate_limits":{"five_hour":{"used_percentage":44,"resets_at":1002850}}}"#,
             "Claude",
-            " | 44% \u{21ba} ~0:47"
+            " \u{2503} 44% \u{21ba} ~0:47"
         )]
         #[case::reset_passed(
             r#"{"rate_limits":{"five_hour":{"used_percentage":44,"resets_at":999999}}}"#,
             "Claude",
-            " | 44%"
+            " \u{2503} 44%"
         )]
         #[case::week_hidden(
             r#"{"rate_limits":{"seven_day":{"used_percentage":39}}}"#,
@@ -250,29 +250,29 @@ mod tests {
         #[case::week_days(
             r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1345599}}}"#,
             "Claude",
-            " | 62% \u{21ba} ~3d"
+            " \u{2503} 62% \u{21ba} ~3d"
         )]
         #[case::week_one_day(
             r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1086400}}}"#,
             "Claude",
-            " | 62% \u{21ba} ~1d"
+            " \u{2503} 62% \u{21ba} ~1d"
         )]
         #[case::week_under_a_day(
             r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1086399}}}"#,
             "Claude",
-            " | 62% \u{21ba} ~23:59"
+            " \u{2503} 62% \u{21ba} ~23:59"
         )]
         #[case::both(
             r#"{"rate_limits":{"five_hour":{"used_percentage":23.5},"seven_day":{"used_percentage":41.2}}}"#,
             "Claude",
-            " | 23.5% | 41.2%"
+            " \u{2503} 23.5% \u{2503} 41.2%"
         )]
         fn first_line(
             #[case] json: &str,
             #[case] model: &str,
             #[case] rest: &str,
         ) -> Result<(), TestError> {
-            let mut expected = [model, BAR].join(" | ");
+            let mut expected = [model, BAR].join(" \u{2503} ");
             expected.push_str(rest);
 
             assert_eq!(line(json, 0, Options::default())?, expected);
@@ -288,7 +288,7 @@ mod tests {
         #[case::model_version(
             r#"{"model":{"display_name":"Opus 4.8"}}"#,
             Options { cost: false, model_version: true },
-            "Opus 4.8 | "
+            "Opus 4.8 \u{2503} "
         )]
         fn opted_in(
             #[case] json: &str,
@@ -334,18 +334,18 @@ mod tests {
 
             assert_eq!(
                 line(&json, 0, Options::default())?,
-                ["Claude", bar.as_str()].join(" | ")
+                ["Claude", bar.as_str()].join(" \u{2503} ")
             );
             Ok(())
         }
 
         #[rstest]
-        #[case::replaces_counters(Changes { added: 2, removed: 1 }, " | +2 -1")]
+        #[case::replaces_counters(Changes { added: 2, removed: 1 }, " \u{2503} +2 -1")]
         #[case::clean_tree(Changes::default(), "")]
         fn git_changes(#[case] changes: Changes, #[case] rest: &str) -> Result<(), TestError> {
             let input = StatusLineInput::from_json(r#"{"cost":{"total_lines_added":9}}"#)?;
             let status = StatusLine::new(&input, NOW, Options::default());
-            let mut expected = ["Claude", BAR].join(" | ");
+            let mut expected = ["Claude", BAR].join(" \u{2503} ");
             expected.push_str(rest);
 
             assert_eq!(
@@ -365,7 +365,7 @@ mod tests {
         )]
         #[case::all(
             r#"{"vim":{"mode":"NORMAL"},"agent":{"name":"coder"},"worktree":{"name":"feat"}}"#,
-            "NORMAL | agent: coder | worktree: feat"
+            "NORMAL \u{2503} agent: coder \u{2503} worktree: feat"
         )]
         fn second_line(#[case] json: &str, #[case] expected: &str) -> Result<(), TestError> {
             assert_eq!(line(json, 1, Options::default())?, expected);
