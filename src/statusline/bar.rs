@@ -6,14 +6,16 @@
 //!
 //! The limits are absolute token counts, so the bar has a fixed scale of
 //! [`BAR_TOKENS`] whatever the model's window size is. Every cell has a
-//! background color, bright when filled and muted when not. Once the tokens in
-//! context reach a limit, its label is written at the left end of the bar; only
-//! the label of the highest limit reached shows.
+//! background in one color, bright when filled and muted when not. The part
+//! past the 150k limit is marked by a single [`COMPACT_NOW_MARK`] and turns red
+//! only once the tokens in context reach it. Once the tokens reach a limit, its
+//! label is written at the left end of the bar; only the label of the highest
+//! limit reached shows.
 //!
 //! ## Edge Cases
 //!
-//! The first cell of each zone past the safe one is always bright, so both
-//! limits show on an empty bar. A count beyond the scale fills the whole bar.
+//! The 100k limit has no mark and shows only through its label. A count beyond
+//! the scale fills the whole bar.
 
 use super::style::{RESET, Zone};
 
@@ -29,6 +31,8 @@ const COMPACT_CELL: u16 = 24;
 const COMPACT_NOW_CELL: u16 = 36;
 const COMPACT_LABEL: &str = "compact";
 const COMPACT_NOW_LABEL: &str = "COMPACT NOW";
+/// Drawn on the first cell of the red part.
+const COMPACT_NOW_MARK: char = '\u{2503}';
 /// The cell the label starts on.
 const LABEL_CELL: u16 = 1;
 
@@ -66,14 +70,29 @@ impl ContextBar {
         }
     }
 
-    /// Returns what is written on cell `index`: a character of the label or a
-    /// space.
+    /// Returns what is written on cell `index`: a character of the label, the
+    /// mark of the red part, or a space.
     #[must_use = "returns the character to draw"]
-    fn label_char(self, index: u16) -> char {
+    fn cell_char(self, index: u16) -> char {
         index
             .checked_sub(LABEL_CELL)
             .and_then(|offset| self.label()?.chars().nth(usize::from(offset)))
-            .unwrap_or(' ')
+            .unwrap_or(if index == COMPACT_NOW_CELL {
+                COMPACT_NOW_MARK
+            } else {
+                ' '
+            })
+    }
+
+    /// Returns the zone cell `index` is drawn in: the red part counts as its
+    /// own zone only once the tokens reach it.
+    #[must_use = "returns the zone to draw the cell in"]
+    fn zone(self, index: u16) -> Zone {
+        if index >= COMPACT_NOW_CELL && self.fills(COMPACT_NOW_CELL) {
+            Zone::CompactNow
+        } else {
+            Zone::Safe
+        }
     }
 }
 
@@ -82,28 +101,16 @@ impl fmt::Display for ContextBar {
         let mut current = "";
 
         for index in 0..BAR_CELLS {
-            let limit = index == COMPACT_CELL || index == COMPACT_NOW_CELL;
-            let style = zone(index).style(limit || self.fills(index.saturating_add(1)));
+            let style = self.zone(index).style(self.fills(index.saturating_add(1)));
 
             if style != current {
                 write!(f, "{RESET}{style}")?;
                 current = style;
             }
 
-            f.write_char(self.label_char(index))?;
+            f.write_char(self.cell_char(index))?;
         }
 
         f.write_str(RESET)
-    }
-}
-
-#[must_use = "returns the zone the cell belongs to"]
-const fn zone(index: u16) -> Zone {
-    if index < COMPACT_CELL {
-        Zone::Safe
-    } else if index < COMPACT_NOW_CELL {
-        Zone::Compact
-    } else {
-        Zone::CompactNow
     }
 }

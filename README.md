@@ -50,7 +50,8 @@ Commands:
   defaults merged with any user overrides) as TOML.
 - `inceptool statusline` — render the Claude Code
   [status line](https://code.claude.com/docs/en/statusline): model, a context
-  bar marked at 100k (`compact`) and 150k (`COMPACT NOW`) tokens, five-hour
+  bar labelled at 100k (`compact`) and marked with `┃` at 150k (`COMPACT NOW`,
+  red once reached) tokens, five-hour
   usage (once 80% or less is left) and weekly usage (once 60% or less is left)
   with the time until each resets, uncommitted lines added and removed, and
   session id, plus vim mode, agent and worktree on a second line. `--cost` adds
