@@ -37,7 +37,7 @@ pub struct StatusLine<'a> {
     input: &'a StatusLineInput<'a>,
     now: u64,
     options: Options,
-    repo: Repo,
+    repo: Option<&'a Repo>,
 }
 
 impl<'a> StatusLine<'a> {
@@ -48,18 +48,15 @@ impl<'a> StatusLine<'a> {
             input,
             now,
             options,
-            repo: Repo {
-                changes: None,
-                slow: false,
-            },
+            repo: None,
         }
     }
 
     /// Shows what git reports about the session's repository. Its line counts
     /// replace the payload's counters where git could tell.
     #[must_use = "returns the updated value; the original is unchanged"]
-    pub const fn with_repo(mut self, repo: Repo) -> Self {
-        self.repo = repo;
+    pub const fn with_repo(mut self, repo: &'a Repo) -> Self {
+        self.repo = Some(repo);
         self
     }
 }
@@ -83,13 +80,17 @@ impl fmt::Display for StatusLine<'_> {
         summary.push(Limit::five_hour(limits, self.now))?;
         summary.push(Limit::week(limits, self.now))?;
         summary.push(cost)?;
-        summary.push(GitSummary::new(self.repo, counters))?;
+        let git = GitSummary::new(self.repo, counters);
+        summary.push(git)?;
         summary.push(SessionId::new(input.session_id.as_ref()))?;
 
         let mut extras = Joiner::new(f, "\n");
         extras.push(VimMode::new(input.vim.as_ref()))?;
         extras.push(AgentName::new(input.agent.as_ref()))?;
-        extras.push(WorktreeName::new(input.worktree.as_ref()))
+        extras.push(WorktreeName::new(
+            input.worktree.as_ref(),
+            git.and_then(GitSummary::branch),
+        ))
     }
 }
 
@@ -114,7 +115,7 @@ pub fn run(options: Options) -> Result<()> {
             let repo = input.cwd.as_ref().map_or_else(Repo::default, |cwd| {
                 Repo::read(Path::new(cwd.as_str()), now, cache_root.as_deref())
             });
-            let status = StatusLine::new(&input, now, options).with_repo(repo);
+            let status = StatusLine::new(&input, now, options).with_repo(&repo);
 
             writeln!(stdout, "{status}")
         }
@@ -130,6 +131,8 @@ pub fn run(options: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::statusline::branch::{Head, Upstream};
 
     use inceptool_driver_claude::error::ClaudeDriverError;
 
@@ -362,13 +365,82 @@ mod tests {
         ) -> Result<(), TestError> {
             let input = StatusLineInput::from_json(r#"{"cost":{"total_lines_added":9}}"#)?;
             let status = StatusLine::new(&input, NOW, Options::default());
+            let repo = Repo {
+                changes,
+                slow,
+                ..Repo::default()
+            };
             let mut expected = ["Claude", BAR].join(" \u{2503} ");
             expected.push_str(rest);
 
-            assert_eq!(
-                strip_ansi(&status.with_repo(Repo { changes, slow }).to_string()),
-                expected
-            );
+            assert_eq!(strip_ansi(&status.with_repo(&repo).to_string()), expected);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::default_branch(Head::Branch { name: "main".to_owned(), default: true }, None, "")]
+        #[case::feature_branch(
+            Head::Branch { name: "feat/x".to_owned(), default: false },
+            None,
+            " \u{2503} \u{e0a0} feat/x"
+        )]
+        #[case::detached(Head::Detached("a1b2c3d".to_owned()), None, " \u{2503} \u{e0a0} a1b2c3d")]
+        #[case::in_sync(
+            Head::Branch { name: "feat/x".to_owned(), default: false },
+            Some(Upstream::default()),
+            " \u{2503} \u{e0a0} feat/x"
+        )]
+        #[case::ahead_behind(
+            Head::Branch { name: "feat/x".to_owned(), default: false },
+            Some(Upstream { ahead: 2, behind: 1 }),
+            " \u{2503} \u{e0a0} feat/x \u{2191}2 \u{2193}1"
+        )]
+        #[case::default_ahead(
+            Head::Branch { name: "main".to_owned(), default: true },
+            Some(Upstream { ahead: 2, behind: 0 }),
+            " \u{2503} \u{2191}2"
+        )]
+        fn branch(
+            #[case] head: Head,
+            #[case] upstream: Option<Upstream>,
+            #[case] rest: &str,
+        ) -> Result<(), TestError> {
+            let input = StatusLineInput::from_json("{}")?;
+            let repo = Repo {
+                head: Some(head),
+                upstream,
+                ..Repo::default()
+            };
+            let mut expected = ["Claude", BAR].join(" \u{2503} ");
+            expected.push_str(rest);
+
+            let status = StatusLine::new(&input, NOW, Options::default()).with_repo(&repo);
+
+            assert_eq!(strip_ansi(&status.to_string()), expected);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::same_branch("feat", "worktree: feat")]
+        #[case::other_branch("other", "worktree: feat (feat)")]
+        fn worktree_branch_once(
+            #[case] branch: &str,
+            #[case] expected: &str,
+        ) -> Result<(), TestError> {
+            let input =
+                StatusLineInput::from_json(r#"{"worktree":{"name":"feat","branch":"feat"}}"#)?;
+            let repo = Repo {
+                head: Some(Head::Branch {
+                    name: branch.to_owned(),
+                    default: false,
+                }),
+                ..Repo::default()
+            };
+
+            let status = StatusLine::new(&input, NOW, Options::default()).with_repo(&repo);
+            let rendered = strip_ansi(&status.to_string());
+
+            assert_eq!(rendered.lines().nth(1), Some(expected));
             Ok(())
         }
 
