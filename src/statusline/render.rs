@@ -421,6 +421,28 @@ mod tests {
         }
 
         #[rstest]
+        #[case::none(Some(0), "")]
+        #[case::unknown(None, "")]
+        #[case::some(Some(3), " \u{2503} ?3")]
+        fn untracked_files(
+            #[case] untracked: Option<u64>,
+            #[case] rest: &str,
+        ) -> Result<(), TestError> {
+            let input = StatusLineInput::from_json("{}")?;
+            let repo = Repo {
+                untracked,
+                ..Repo::default()
+            };
+            let mut expected = ["Claude", BAR].join(" \u{2503} ");
+            expected.push_str(rest);
+
+            let status = StatusLine::new(&input, NOW, Options::default()).with_repo(&repo);
+
+            assert_eq!(strip_ansi(&status.to_string()), expected);
+            Ok(())
+        }
+
+        #[rstest]
         #[case::same_branch("feat", "worktree: feat")]
         #[case::other_branch("other", "worktree: feat (feat)")]
         fn worktree_branch_once(

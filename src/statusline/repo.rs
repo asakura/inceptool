@@ -1,7 +1,8 @@
 //! # Repository State Architecture
 //!
 //! Gathers what git reports about the session's directory for one refresh:
-//! what is checked out, how far it is from its upstream and what changed.
+//! what is checked out, how far it is from its upstream, what changed and
+//! which files are untracked.
 //!
 //! ## Core Design
 //!
@@ -22,7 +23,7 @@
 
 use super::branch::{Head, Upstream};
 use super::cache::{Cache, CacheFile};
-use super::diff::Changes;
+use super::diff::{self, Changes};
 use super::git::Git;
 
 use std::path::Path;
@@ -36,6 +37,8 @@ pub struct Repo {
     pub upstream: Option<Upstream>,
     /// Uncommitted lines added and removed, if git could tell.
     pub changes: Option<Changes>,
+    /// Files git does not track yet, if git could tell.
+    pub untracked: Option<u64>,
     /// Whether a git call was slow, so the state may be out of date.
     pub slow: bool,
 }
@@ -54,6 +57,7 @@ impl Repo {
             head: Head::from_git(&mut git),
             upstream: Upstream::from_git(&mut git),
             changes: Changes::from_git(&mut git),
+            untracked: diff::untracked(&mut git),
             slow: git.is_slow(),
         };
 
