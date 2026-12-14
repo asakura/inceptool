@@ -12,21 +12,16 @@
 //!
 //! Untracked and binary files are not counted. Outside a repository, before the
 //! first commit, or without `git`, there is no answer. The command runs in
-//! whatever directory the session is in, so the diff, textconv and fsmonitor
-//! programs a repository can configure are turned off.
+//! whatever directory the session is in, so the diff and textconv programs a
+//! repository can configure are turned off.
+
+use super::git;
 
 use inceptool_driver_claude::statusline::Cost;
 
 use std::path::Path;
-use std::process::Command;
 
-const GIT_BINARY: &str = "git";
-/// Variables that would point git somewhere other than the given directory.
-const GIT_LOCATION_VARS: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
-const DIFF_ARGS: [&str; 8] = [
-    "--no-optional-locks",
-    "-c",
-    "core.fsmonitor=false",
+const DIFF_ARGS: [&str; 5] = [
     "diff",
     "--numstat",
     "--no-ext-diff",
@@ -56,19 +51,9 @@ impl Changes {
     /// Counts uncommitted changes to tracked files in the repository at `dir`.
     #[must_use = "returns the counted lines, if git could tell"]
     pub(super) fn from_git(dir: &Path) -> Option<Self> {
-        let mut git = Command::new(GIT_BINARY);
-        git.arg("-C").arg(dir).args(DIFF_ARGS);
-
-        for var in GIT_LOCATION_VARS {
-            git.env_remove(var);
-        }
-
-        let output = git.output().ok()?;
-
-        output
-            .status
-            .success()
-            .then(|| Self::from_numstat(&String::from_utf8_lossy(&output.stdout)))
+        git::run(dir, &DIFF_ARGS)
+            .output
+            .map(|numstat| Self::from_numstat(&numstat))
     }
 
     /// Sums `git diff --numstat` output, skipping binary files.
@@ -106,25 +91,9 @@ mod tests {
         Failure(String),
     }
 
-    /// Runs git in `dir`, isolated from the caller's repository and hooks.
+    /// Runs git in `dir` for test setup, failing the test if git does.
     fn git(dir: &Path, args: &[&str]) -> Result<(), TestError> {
-        let mut command = Command::new(GIT_BINARY);
-        command.arg("-C").arg(dir).args([
-            "-c",
-            "user.name=test",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ]);
-
-        for var in GIT_LOCATION_VARS {
-            command.env_remove(var);
-        }
-
-        if command.args(args).output()?.status.success() {
+        if git::setup(dir, args)? {
             Ok(())
         } else {
             Err(TestError::Failure(args.join(" ")))

@@ -14,6 +14,7 @@
 //! - `segment` decides whether a piece shows and how it looks,
 //! - `style` owns the colors (Catppuccin Frapp\u{e9}) and the separators,
 //! - `bar` draws the context bar,
+//! - `git` runs git with a deadline and times each call,
 //! - `diff` counts the changed lines.
 //!
 //! ## Flow
@@ -29,6 +30,7 @@
 
 mod bar;
 mod diff;
+mod git;
 mod render;
 mod segment;
 mod style;
