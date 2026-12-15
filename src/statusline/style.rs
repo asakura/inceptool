@@ -4,6 +4,7 @@ use std::fmt;
 
 const SEPARATOR: &str = " \u{2503} ";
 const WORD_SEPARATOR: &str = " ";
+const WRAP: &str = "\n";
 pub(super) const RESET: &str = "\u{1b}[0m";
 /// Usage percentages from which the color turns yellow, then red.
 const WARN_PCT: f64 = 70.0;
@@ -37,11 +38,36 @@ pub(super) struct Painted<T> {
 }
 
 /// Writes the segments of one line, or the words of one segment, separating
-/// the ones that are present.
+/// the ones that are present. Given a width, it starts a new line before a
+/// segment that would run past it.
 pub(super) struct Joiner<'f, 'buf> {
     f: &'f mut fmt::Formatter<'buf>,
     lead: &'static str,
     separator: &'static str,
+    width: Option<usize>,
+    column: usize,
+}
+
+/// Counts the columns `text` takes up on screen: its characters, less the
+/// ANSI SGR sequences.
+#[must_use = "returns the visible width"]
+pub(super) fn visible_width(text: &str) -> usize {
+    let mut in_escape = false;
+
+    text.chars().fold(0, |width, c| {
+        if c == '\u{1b}' {
+            in_escape = true;
+        }
+        let shown = !in_escape;
+        if in_escape && c == 'm' {
+            in_escape = false;
+        }
+        if shown {
+            width.saturating_add(1)
+        } else {
+            width
+        }
+    })
 }
 
 impl Color {
@@ -102,7 +128,16 @@ impl<'f, 'buf> Joiner<'f, 'buf> {
             f,
             lead,
             separator: SEPARATOR,
+            width: None,
+            column: 0,
         }
+    }
+
+    /// Wraps the line at `width` columns.
+    #[must_use = "returns the updated joiner; the original is consumed"]
+    pub(super) const fn wrapped_at(mut self, width: Option<usize>) -> Self {
+        self.width = width;
+        self
     }
 
     /// Starts a segment whose words are separated by spaces.
@@ -112,6 +147,8 @@ impl<'f, 'buf> Joiner<'f, 'buf> {
             f,
             lead: "",
             separator: WORD_SEPARATOR,
+            width: None,
+            column: 0,
         }
     }
 
@@ -127,7 +164,31 @@ impl<'f, 'buf> Joiner<'f, 'buf> {
         let Some(segment) = segment else {
             return Ok(());
         };
-        write!(self.f, "{}{segment}", self.lead)?;
+        let Some(max) = self.width else {
+            write!(self.f, "{}{segment}", self.lead)?;
+            self.lead = self.separator;
+
+            return Ok(());
+        };
+
+        let text = segment.to_string();
+        let text_width = visible_width(&text);
+        let extended = self
+            .column
+            .saturating_add(visible_width(self.separator))
+            .saturating_add(text_width);
+
+        if self.column == 0 {
+            // The lead of a line's first segment is a line break or nothing.
+            write!(self.f, "{}{text}", self.lead)?;
+            self.column = text_width;
+        } else if extended <= max {
+            write!(self.f, "{}{text}", self.lead)?;
+            self.column = extended;
+        } else {
+            write!(self.f, "{WRAP}{text}")?;
+            self.column = text_width;
+        }
         self.lead = self.separator;
 
         Ok(())
