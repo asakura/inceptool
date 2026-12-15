@@ -19,7 +19,8 @@
 //! - `cache` remembers git calls across refreshes,
 //! - `branch` tells what is checked out and how far it is from upstream,
 //! - `operation` tells whether a rebase or merge is under way,
-//! - `diff` counts the changed lines.
+//! - `diff` counts the changed lines,
+//! - `width` finds the width of the tmux pane, which Claude Code does not pass on.
 //!
 //! ## Flow
 //!
@@ -29,6 +30,10 @@
 //! 2. **Second line**: vim mode, agent and worktree, when any is present.
 //!
 //! ## Edge Cases
+//!
+//! Claude Code does not wrap the status line. Inside tmux the pane width comes
+//! from tmux, else from `COLUMNS`; a segment that would run past it starts a
+//! new line, and with no width known nothing wraps.
 //!
 //! A payload that cannot be decoded prints an error line and exits
 //! successfully, since Claude Code hides the output of a failed command.
@@ -43,5 +48,6 @@ mod render;
 mod repo;
 mod segment;
 mod style;
+mod width;
 
 pub use render::{Options, run};

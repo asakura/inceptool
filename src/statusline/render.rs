@@ -7,6 +7,7 @@ use super::segment::{
     AgentName, GitSummary, Limit, ModelName, SessionCost, SessionId, VimMode, WorktreeName,
 };
 use super::style::{Color, Joiner, Painted};
+use super::width::pane_width;
 
 use crate::config::project_dirs;
 
@@ -38,6 +39,7 @@ pub struct StatusLine<'a> {
     now: u64,
     options: Options,
     repo: Option<&'a Repo>,
+    width: Option<usize>,
 }
 
 impl<'a> StatusLine<'a> {
@@ -49,7 +51,15 @@ impl<'a> StatusLine<'a> {
             now,
             options,
             repo: None,
+            width: None,
         }
+    }
+
+    /// Wraps the lines at `width` columns, for a terminal that does not.
+    #[must_use = "returns the updated value; the original is unchanged"]
+    pub const fn with_width(mut self, width: Option<usize>) -> Self {
+        self.width = width;
+        self
     }
 
     /// Shows what git reports about the session's repository. Its line counts
@@ -74,7 +84,7 @@ impl fmt::Display for StatusLine<'_> {
             .flatten();
         let counters = input.cost.map(Changes::from_cost);
 
-        let mut summary = Joiner::new(f, "");
+        let mut summary = Joiner::new(f, "").wrapped_at(self.width);
         summary.push(Some(model))?;
         summary.push(Some(ContextBar::new(window)))?;
         summary.push(Limit::five_hour(limits, self.now))?;
@@ -84,7 +94,7 @@ impl fmt::Display for StatusLine<'_> {
         summary.push(git)?;
         summary.push(SessionId::new(input.session_id.as_ref()))?;
 
-        let mut extras = Joiner::new(f, "\n");
+        let mut extras = Joiner::new(f, "\n").wrapped_at(self.width);
         extras.push(VimMode::new(input.vim.as_ref()))?;
         extras.push(AgentName::new(input.agent.as_ref()))?;
         extras.push(WorktreeName::new(
@@ -115,7 +125,9 @@ pub fn run(options: Options) -> Result<()> {
             let repo = input.cwd.as_ref().map_or_else(Repo::default, |cwd| {
                 Repo::read(Path::new(cwd.as_str()), now, cache_root.as_deref())
             });
-            let status = StatusLine::new(&input, now, options).with_repo(&repo);
+            let status = StatusLine::new(&input, now, options)
+                .with_repo(&repo)
+                .with_width(pane_width());
 
             writeln!(stdout, "{status}")
         }
@@ -533,6 +545,34 @@ mod tests {
         )]
         fn second_line(#[case] json: &str, #[case] expected: &str) -> Result<(), TestError> {
             assert_eq!(line(json, 1, Options::default())?, expected);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::wraps_before_overflow(60, &["Claude \u{2503} BAR", "xyz123"])]
+        #[case::fits_exactly(66, &["Claude \u{2503} BAR \u{2503} xyz123"])]
+        #[case::unwrapped_when_wide(200, &["Claude \u{2503} BAR \u{2503} xyz123"])]
+        fn wrapping(#[case] width: usize, #[case] expected: &[&str]) -> Result<(), TestError> {
+            let input = StatusLineInput::from_json(r#"{"session_id":"xyz123"}"#)?;
+            let status = StatusLine::new(&input, NOW, Options::default()).with_width(Some(width));
+            let rendered = strip_ansi(&status.to_string()).replace(BAR, "BAR");
+
+            assert_eq!(rendered.lines().collect::<Vec<_>>(), expected);
+            Ok(())
+        }
+
+        #[rstest]
+        fn wraps_extras() -> Result<(), TestError> {
+            let input = StatusLineInput::from_json(
+                r#"{"vim":{"mode":"NORMAL"},"agent":{"name":"coder"}}"#,
+            )?;
+            let status = StatusLine::new(&input, NOW, Options::default()).with_width(Some(15));
+            let rendered = strip_ansi(&status.to_string());
+
+            assert_eq!(
+                rendered.lines().skip(2).collect::<Vec<_>>(),
+                ["NORMAL", "agent: coder"]
+            );
             Ok(())
         }
 
