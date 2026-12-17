@@ -230,6 +230,28 @@ outputs = { nixpkgs, inceptool-flake, ... }: {
 };
 ```
 
+The flake also exports two Home Manager modules. Neither installs the binary.
+
+- `homeModules.default` adds `programs.inceptool.settings`, which is written to
+  `~/.config/inceptool/inceptool.toml`.
+- `homeModules.stylix` imports it and adds the `stylix.targets.inceptool` target,
+  which fills `[statusline.palette]` from the stylix color scheme. It requires
+  stylix's Home Manager module.
+
+```nix
+# Inside a Home Manager configuration that already imports stylix
+{
+  imports = [ inputs.inceptool.homeModules.stylix ];
+
+  programs.inceptool.settings = {
+    statusline.workday.start = "08:30";
+
+    # Any color set here wins over the one from stylix.
+    statusline.palette.blue = "#ff0000";
+  };
+}
+```
+
 ## Development
 
 This project leans on [Nix flakes](https://nixos.wiki/wiki/Flakes) for a fully

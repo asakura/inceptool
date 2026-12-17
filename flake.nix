@@ -202,6 +202,8 @@
           );
 
           git-hooks = gitHooksSandboxCheck;
+
+          home-modules = import ./nix/tests/home-modules.nix { inherit pkgs; };
         }
         // muslPackages;
 
@@ -232,5 +234,11 @@
 
         formatter = pkgs.nixfmt-tree;
       }
-    );
+    )
+    // {
+      homeModules = {
+        default = ./nix/home-manager/default.nix;
+        stylix = ./nix/home-manager/stylix.nix;
+      };
+    };
 }
