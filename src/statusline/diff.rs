@@ -26,11 +26,13 @@ use super::git::Git;
 
 use inceptool_driver_claude::statusline::Cost;
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Read as _;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
-const UNTRACKED_CALL: &str = "untracked";
+const UNTRACKED_CALL: &str = "untracked-paths";
 
 /// Lists every untracked file of the repository: `:/` keeps the listing from
 /// being limited to the current directory.
@@ -44,7 +46,7 @@ const UNTRACKED_ARGS: [&str; 6] = [
 ];
 
 /// What ends each path in a `-z` listing.
-const PATH_END: char = '\0';
+const PATH_END: u8 = 0;
 /// How many bytes of untracked files one refresh reads at most.
 const READ_BUDGET: u64 = 0x0100_0000;
 /// How far into a file git looks for the NUL byte that makes it binary.
@@ -129,11 +131,14 @@ impl Changes {
 /// relative to.
 #[must_use = "returns the counts, if git could tell"]
 pub(super) fn untracked(git: &mut Git<'_, '_>, dir: &Path) -> Option<Untracked> {
-    let listing = git.call(UNTRACKED_CALL, &UNTRACKED_ARGS)?;
+    let listing = git.call_bytes(UNTRACKED_CALL, &UNTRACKED_ARGS)?;
     let mut budget = READ_BUDGET;
     let mut counted = Untracked::default();
 
-    for path in listing.split_terminator(PATH_END) {
+    let paths = listing
+        .split(|&byte| byte == PATH_END)
+        .filter(|path| !path.is_empty());
+    for path in paths.map(OsStr::from_bytes) {
         counted.files = counted.files.saturating_add(1);
         counted.lines = counted
             .lines

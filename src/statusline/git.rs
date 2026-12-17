@@ -66,7 +66,7 @@ const NO_LAZY_FETCH: &str = "1";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Run {
     /// Standard output of a call that succeeded in time.
-    pub output: Option<String>,
+    pub output: Option<Vec<u8>>,
     /// Time from spawning git until it exited or was killed.
     pub elapsed: Duration,
 }
@@ -83,6 +83,9 @@ pub(super) struct Git<'d, 'c> {
     spent: Duration,
     runner: Runner,
 }
+
+/// Turns what a call printed into the text the cache holds.
+type Decoder = fn(Vec<u8>) -> String;
 
 /// Runs one git call: the directory and the arguments in, the outcome out.
 pub(super) type Runner = fn(&Path, &[&str]) -> Run;
@@ -116,9 +119,33 @@ impl<'d, 'c> Git<'d, 'c> {
         self.call_with(name, args, self.runner)
     }
 
+    /// [`Self::call`] for output that need not be UTF-8, such as paths.
+    #[must_use = "returns the output of the call"]
+    pub(super) fn call_bytes(&mut self, name: &'static str, args: &[&str]) -> Option<Vec<u8>> {
+        let text = self.call_decoded(name, args, self.runner, to_byte_chars)?;
+
+        from_byte_chars(&text)
+    }
+
     /// [`Self::call`] with `runner` in place of git.
     #[must_use = "returns the output of the call"]
     fn call_with<R>(&mut self, name: &'static str, args: &[&str], runner: R) -> Option<String>
+    where
+        R: FnOnce(&Path, &[&str]) -> Run,
+    {
+        self.call_decoded(name, args, runner, to_text)
+    }
+
+    /// Runs the call `name` through the cache, storing its output as `decode`
+    /// renders it.
+    #[must_use = "returns the output of the call"]
+    fn call_decoded<R>(
+        &mut self,
+        name: &'static str,
+        args: &[&str],
+        runner: R,
+        decode: Decoder,
+    ) -> Option<String>
     where
         R: FnOnce(&Path, &[&str]) -> Run,
     {
@@ -133,7 +160,7 @@ impl<'d, 'c> Git<'d, 'c> {
         let run = runner(self.dir, args);
         self.spent = self.spent.saturating_add(run.elapsed);
         let elapsed = run.elapsed;
-        let fresh = run.output.map(Cow::Owned);
+        let fresh = run.output.map(decode).map(Cow::Owned);
 
         let entry = if elapsed >= SLOW {
             tracing::debug!(
@@ -215,7 +242,7 @@ fn spawn(dir: &Path, args: &[&str]) -> io::Result<Child> {
 
 /// Collects the output of `child`, or kills it once `deadline` passes.
 #[must_use = "returns the output of a call that succeeded in time"]
-fn wait(mut child: Child, deadline: Duration) -> Option<String> {
+fn wait(mut child: Child, deadline: Duration) -> Option<Vec<u8>> {
     let stdout = child.stdout.take()?;
     let (sender, receiver) = mpsc::channel();
     let reader = thread::spawn(move || {
@@ -238,9 +265,27 @@ fn wait(mut child: Child, deadline: Duration) -> Option<String> {
     reader.join().ok()?;
     let status = child.wait().ok()?;
 
-    status
-        .success()
-        .then(|| String::from_utf8_lossy(&bytes).into_owned())
+    status.success().then_some(bytes)
+}
+
+/// Reads `bytes` as UTF-8, replacing what is not.
+#[must_use = "returns the decoded text"]
+fn to_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+}
+
+/// Writes each byte as the character of the same value, which the cache can
+/// hold as a string without losing any.
+#[must_use = "returns the bytes as characters"]
+fn to_byte_chars(bytes: Vec<u8>) -> String {
+    bytes.into_iter().map(char::from).collect()
+}
+
+/// Reverses [`to_byte_chars`].
+#[must_use = "returns the bytes, if every character stands for one"]
+fn from_byte_chars(text: &str) -> Option<Vec<u8>> {
+    text.chars().map(|char| u8::try_from(char).ok()).collect()
 }
 
 /// Reads `stdout` to its end.
@@ -309,7 +354,7 @@ mod tests {
         elapsed: Duration,
     ) -> impl FnOnce(&Path, &[&str]) -> Run {
         move |_, _| Run {
-            output: output.map(str::to_owned),
+            output: output.map(|text| text.as_bytes().to_vec()),
             elapsed,
         }
     }

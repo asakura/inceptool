@@ -188,7 +188,7 @@ mod tests {
             }
             let mut cache = Cache::default();
             cache.set(
-                "untracked",
+                "untracked-paths",
                 Entry {
                     output: Some(Cow::Borrowed("new\0")),
                     backoff_secs: 30,
@@ -200,6 +200,37 @@ mod tests {
                 .write(&cache);
 
             let repo = Repo::read(dir.path(), 0, Some(root.path()));
+
+            assert_eq!(
+                repo.changes,
+                Some(Changes {
+                    added: 2,
+                    removed: 0
+                })
+            );
+            Ok(())
+        }
+
+        #[cfg(target_os = "linux")]
+        #[rstest]
+        #[case::utf8(b"cafe")]
+        #[case::latin1(b"caf\xe9")]
+        fn reads_untracked_files_by_any_name(#[case] name: &[u8]) -> Result<(), TestError> {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt as _;
+
+            let dir = tempfile::TempDir::new()?;
+            for args in [
+                &["init", "--quiet"][..],
+                &["commit", "--quiet", "--allow-empty", "-m", "initial"],
+            ] {
+                if !git::setup(dir.path(), args)? {
+                    return Err(TestError::Failure(args.join(" ")));
+                }
+            }
+            fs::write(dir.path().join(OsStr::from_bytes(name)), "one\ntwo\n")?;
+
+            let repo = Repo::read(dir.path(), 0, None);
 
             assert_eq!(
                 repo.changes,
