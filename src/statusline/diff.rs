@@ -14,8 +14,8 @@
 //! Untracked files are counted across the whole repository, each file inside
 //! an untracked directory included and ignored files left out, and their lines
 //! count as added. Git does not count those lines itself, so the files are
-//! read, up to [`READ_BUDGET`] bytes per refresh; files past the budget,
-//! symlinks' targets and binary files add no lines. While a git call is slow,
+//! read, up to [`READ_BUDGET`] bytes and for up to [`READ_TIME`] per refresh;
+//! files past either limit, symlinks' targets and binary files add no lines. While a git call is slow,
 //! untracked lines are left out, since a cached listing may name files the diff
 //! already counts. Outside a repository, before the first commit, or without
 //! `git`, there is no answer. The command runs in whatever directory the session
@@ -31,6 +31,7 @@ use std::fs::{self, File};
 use std::io::Read as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const UNTRACKED_CALL: &str = "untracked-paths";
 
@@ -49,6 +50,9 @@ const UNTRACKED_ARGS: [&str; 6] = [
 const PATH_END: u8 = 0;
 /// How many bytes of untracked files one refresh reads at most.
 const READ_BUDGET: u64 = 0x0100_0000;
+/// How long one refresh may spend reading untracked files before it stops
+/// starting on new ones.
+const READ_TIME: Duration = Duration::from_millis(250);
 /// How far into a file git looks for the NUL byte that makes it binary.
 const BINARY_PROBE_LEN: u64 = 8_000;
 const DIFF_CALL: &str = "diff";
@@ -132,6 +136,16 @@ impl Changes {
 #[must_use = "returns the counts, if git could tell"]
 pub(super) fn untracked(git: &mut Git<'_, '_>, dir: &Path) -> Option<Untracked> {
     let listing = git.call_bytes(UNTRACKED_CALL, &UNTRACKED_ARGS)?;
+
+    Some(count_listed(&listing, dir, READ_TIME))
+}
+
+/// Counts the files in a `-z` `listing` of paths relative to `dir`, reading
+/// them for their lines until `time` has passed. Every file is counted, read
+/// or not.
+#[must_use = "returns the counted files and lines"]
+fn count_listed(listing: &[u8], dir: &Path, time: Duration) -> Untracked {
+    let start = Instant::now();
     let mut budget = READ_BUDGET;
     let mut counted = Untracked::default();
 
@@ -140,12 +154,14 @@ pub(super) fn untracked(git: &mut Git<'_, '_>, dir: &Path) -> Option<Untracked> 
         .filter(|path| !path.is_empty());
     for path in paths.map(OsStr::from_bytes) {
         counted.files = counted.files.saturating_add(1);
-        counted.lines = counted
-            .lines
-            .saturating_add(lines_in(&dir.join(path), &mut budget).unwrap_or_default());
+        if start.elapsed() < time {
+            counted.lines = counted
+                .lines
+                .saturating_add(lines_in(&dir.join(path), &mut budget).unwrap_or_default());
+        }
     }
 
-    Some(counted)
+    counted
 }
 
 /// Counts the lines of the file at `path` as git would, taking its size off
@@ -246,6 +262,28 @@ mod tests {
             let count = untracked(&mut Git::new(&inner, 0, Cache::default()), &inner);
 
             assert_eq!(count.map(|count| count.files), Some(2));
+            Ok(())
+        }
+    }
+
+    mod count_listed {
+        use super::*;
+
+        #[rstest]
+        #[case::in_time(Duration::MAX, 4)]
+        #[case::out_of_time(Duration::ZERO, 0)]
+        fn stops_reading_after(
+            #[case] time: Duration,
+            #[case] lines: u64,
+        ) -> Result<(), TestError> {
+            let dir = tempfile::TempDir::new()?;
+            fs::write(dir.path().join("a"), "one\ntwo\n")?;
+            fs::write(dir.path().join("b"), "one\ntwo\n")?;
+
+            assert_eq!(
+                count_listed(b"a\0b\0", dir.path(), time),
+                Untracked { files: 2, lines }
+            );
             Ok(())
         }
     }
