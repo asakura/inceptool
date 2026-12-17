@@ -11,9 +11,11 @@
 //!
 //! ## Edge Cases
 //!
-//! Untracked and binary files add no lines; untracked files are counted on
-//! their own across the whole repository, each file inside an untracked
-//! directory included and ignored files left out. Outside a repository, before
+//! Untracked files are counted across the whole repository, each file inside
+//! an untracked directory included and ignored files left out, and their lines
+//! count as added. Git does not count those lines itself, so the files are
+//! read, up to [`READ_BUDGET`] bytes per refresh; files past the budget,
+//! symlinks' targets and binary files add no lines. Outside a repository, before
 //! the first commit, or without `git`, there is no answer. The command runs in
 //! whatever directory the session is in, so the diff and textconv programs a
 //! repository can configure are turned off.
@@ -21,6 +23,10 @@
 use super::git::Git;
 
 use inceptool_driver_claude::statusline::Cost;
+
+use std::fs::{self, File};
+use std::io::Read as _;
+use std::path::Path;
 
 const UNTRACKED_CALL: &str = "untracked";
 
@@ -37,6 +43,10 @@ const UNTRACKED_ARGS: [&str; 6] = [
 
 /// What ends each path in a `-z` listing.
 const PATH_END: char = '\0';
+/// How many bytes of untracked files one refresh reads at most.
+const READ_BUDGET: u64 = 0x0100_0000;
+/// How far into a file git looks for the NUL byte that makes it binary.
+const BINARY_PROBE_LEN: usize = 8_000;
 const DIFF_CALL: &str = "diff";
 const DIFF_ARGS: [&str; 5] = [
     "diff",
@@ -55,7 +65,27 @@ pub struct Changes {
     pub removed: u64,
 }
 
+/// The files git does not track yet, and the lines in them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Untracked {
+    /// Number of files.
+    pub files: u64,
+    /// Lines in the text files among them.
+    pub lines: u64,
+}
+
 impl Changes {
+    /// Counts the lines of `untracked` files as added.
+    #[must_use = "returns the updated counts; the original is unchanged"]
+    pub(super) fn with_untracked(self, untracked: Option<Untracked>) -> Self {
+        Self {
+            added: self
+                .added
+                .saturating_add(untracked.unwrap_or_default().lines),
+            ..self
+        }
+    }
+
     /// Takes Claude Code's session counters.
     #[must_use = "returns the counted lines"]
     pub(super) fn from_cost(cost: Cost) -> Self {
@@ -92,12 +122,49 @@ impl Changes {
     }
 }
 
-/// Counts the files git does not track yet in the repository `git` runs in.
-#[must_use = "returns the count, if git could tell"]
-pub(super) fn untracked(git: &mut Git<'_, '_>) -> Option<u64> {
+/// Counts the files git does not track yet, and their lines, in the repository
+/// `git` runs in. `dir` is the directory of `git`, which the listed paths are
+/// relative to.
+#[must_use = "returns the counts, if git could tell"]
+pub(super) fn untracked(git: &mut Git<'_, '_>, dir: &Path) -> Option<Untracked> {
     let listing = git.call(UNTRACKED_CALL, &UNTRACKED_ARGS)?;
+    let mut budget = READ_BUDGET;
+    let mut counted = Untracked::default();
 
-    u64::try_from(listing.split_terminator(PATH_END).count()).ok()
+    for path in listing.split_terminator(PATH_END) {
+        counted.files = counted.files.saturating_add(1);
+        counted.lines = counted
+            .lines
+            .saturating_add(lines_in(&dir.join(path), &mut budget).unwrap_or_default());
+    }
+
+    Some(counted)
+}
+
+/// Counts the lines of the file at `path` as git would, taking its size off
+/// `budget`. Only regular files are opened, so a FIFO cannot block the caller.
+#[must_use = "returns the line count, if the file could be counted"]
+fn lines_in(path: &Path, budget: &mut u64) -> Option<u64> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if metadata.is_symlink() {
+        return Some(1);
+    }
+    if !metadata.is_file() {
+        return None;
+    }
+    *budget = budget.checked_sub(metadata.len())?;
+
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(metadata.len())
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.iter().take(BINARY_PROBE_LEN).any(|&byte| byte == 0) {
+        return None;
+    }
+
+    u64::try_from(bytes.split_inclusive(|&byte| byte == b'\n').count()).ok()
 }
 
 #[cfg(test)]
@@ -109,8 +176,7 @@ mod tests {
 
     use rstest::rstest;
 
-    use std::path::Path;
-    use std::{fs, io};
+    use std::io;
 
     #[derive(thiserror::Error, Debug)]
     enum TestError {
@@ -153,9 +219,9 @@ mod tests {
                 fs::write(path, "build/\n")?;
             }
 
-            let count = untracked(&mut Git::new(dir.path(), 0, Cache::default()));
+            let count = untracked(&mut Git::new(dir.path(), 0, Cache::default()), dir.path());
 
-            assert_eq!(count, Some(expected));
+            assert_eq!(count.map(|count| count.files), Some(expected));
             Ok(())
         }
 
@@ -168,9 +234,9 @@ mod tests {
             fs::write(dir.path().join("outer.txt"), "")?;
             fs::write(inner.join("inner.txt"), "")?;
 
-            let count = untracked(&mut Git::new(&inner, 0, Cache::default()));
+            let count = untracked(&mut Git::new(&inner, 0, Cache::default()), &inner);
 
-            assert_eq!(count, Some(2));
+            assert_eq!(count.map(|count| count.files), Some(2));
             Ok(())
         }
     }

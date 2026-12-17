@@ -56,7 +56,7 @@ Commands:
   with the time until each resets, a git summary (the branch unless it is the
   default one, commits ahead of and behind its upstream, a rebase or merge under way
   with its files in conflict, uncommitted lines
-  added and removed, untracked files; marked `⧗` while git is too slow to ask on every
+  added (untracked files included) and removed, untracked files; marked `⧗` while git is too slow to ask on every
   refresh), and
   session id, plus vim mode, agent and worktree on a second line. `--cost` adds
   the session cost and `--model-version` keeps the version in the model name.

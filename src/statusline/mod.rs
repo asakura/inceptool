@@ -19,7 +19,7 @@
 //! - `cache` remembers git calls across refreshes,
 //! - `branch` tells what is checked out and how far it is from upstream,
 //! - `operation` tells whether a rebase or merge is under way,
-//! - `diff` counts the changed lines,
+//! - `diff` counts the changed lines and the untracked files,
 //! - `width` finds the width of the tmux pane, which Claude Code does not pass on.
 //!
 //! ## Flow

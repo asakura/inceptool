@@ -58,13 +58,14 @@ impl Repo {
         let cache = text.as_deref().map_or_else(Cache::default, Cache::parse);
         let mut git = Git::new(dir, now, cache);
 
+        let untracked = diff::untracked(&mut git, dir);
         let repo = Self {
             head: Head::from_git(&mut git),
             upstream: Upstream::from_git(&mut git),
             operation: Operation::from_git(&mut git),
             conflicts: operation::conflicts(&mut git),
-            changes: Changes::from_git(&mut git),
-            untracked: diff::untracked(&mut git),
+            changes: Changes::from_git(&mut git).map(|changes| changes.with_untracked(untracked)),
+            untracked: untracked.map(|untracked| untracked.files),
             slow: git.is_slow(),
         };
 
@@ -108,6 +109,38 @@ mod tests {
             let _repo = Repo::read(dir.path(), 0, Some(root.path()));
 
             assert_eq!(fs::read_dir(root.path())?.count(), 1);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::empty(b"", 2)]
+        #[case::terminated(b"one\ntwo\n", 4)]
+        #[case::unterminated(b"one\ntwo", 4)]
+        #[case::binary(b"one\n\0two\n", 2)]
+        fn adds_untracked_lines(
+            #[case] content: &[u8],
+            #[case] added: u64,
+        ) -> Result<(), TestError> {
+            let dir = tempfile::TempDir::new()?;
+            let tracked = dir.path().join("tracked.txt");
+            for args in [
+                &["init", "--quiet"][..],
+                &["commit", "--quiet", "--allow-empty", "-m", "initial"],
+            ] {
+                if !git::setup(dir.path(), args)? {
+                    return Err(TestError::Failure(args.join(" ")));
+                }
+            }
+            fs::write(&tracked, "a\nb\n")?;
+            if !git::setup(dir.path(), &["add", "tracked.txt"])? {
+                return Err(TestError::Failure("git add".to_owned()));
+            }
+            fs::create_dir_all(dir.path().join("new"))?;
+            fs::write(dir.path().join("new/file"), content)?;
+
+            let repo = Repo::read(dir.path(), 0, None);
+
+            assert_eq!(repo.changes, Some(Changes { added, removed: 0 }));
             Ok(())
         }
     }
