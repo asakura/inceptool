@@ -2,6 +2,8 @@
 
 use super::raw_config::RawConfig;
 
+use crate::statusline::Workday;
+
 use inceptool_stages::read_write_guard::RuleSet;
 
 use std::{borrow::Cow, collections::BTreeMap, mem, path::Path};
@@ -18,6 +20,8 @@ pub(super) struct Settings {
     pub(super) hooks: BTreeMap<Cow<'static, str>, bool>,
     /// Guarded-file rules from every layer, the embedded built-ins included.
     pub(super) read_write_guard_rules: RuleSet,
+    /// The status line's working hours, from the last layer that sets them.
+    pub(super) workday: Option<Workday>,
 }
 
 impl Settings {
@@ -57,6 +61,8 @@ impl Settings {
     /// [`From<Settings> for RawConfig`]'s doc for why per-entry provenance
     /// isn't tracked further than this).
     pub(super) fn merge(&mut self, other: Self, path: &Path) {
+        self.workday = other.workday.or(self.workday);
+
         for (name, enabled) in other.hooks {
             if let Some(&previous) = self.hooks.get(&name)
                 && previous != enabled
@@ -152,6 +158,7 @@ mod tests {
                 .map(|(name, enabled)| (Cow::Borrowed(name), enabled))
                 .collect(),
             read_write_guard_rules: rules.into_iter().collect(),
+            workday: None,
         }
     }
 
@@ -268,6 +275,42 @@ mod tests {
 
             assert_matches!(rule.access(), Access::DenyRead);
 
+            Ok(())
+        }
+    }
+
+    mod merge_workday {
+        use super::*;
+
+        /// Merges layers that set the given working hours, in order.
+        fn merged(layers: [Option<Workday>; 2]) -> Option<Workday> {
+            let mut settings = Settings::default();
+
+            for workday in layers {
+                let layer = Settings {
+                    workday,
+                    ..Settings::default()
+                };
+
+                settings.merge(layer, Path::new("layer.toml"));
+            }
+
+            settings.workday
+        }
+
+        const EARLIER: Option<Workday> = Some(Workday::DEFAULT);
+
+        #[rstest]
+        fn layer_without_hours_keeps_the_earlier_ones() {
+            assert_eq!(merged([EARLIER, None]), EARLIER);
+        }
+
+        #[rstest]
+        fn later_hours_win() -> Result<(), TestError> {
+            let later = Workday::parse("07:00", "15:00")
+                .map_err(|error| TestError::Failure(error.to_string()))?;
+
+            assert_eq!(merged([EARLIER, Some(later)]), Some(later));
             Ok(())
         }
     }

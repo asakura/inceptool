@@ -7,13 +7,15 @@
 //!
 //! A rate limit appears only once its window is used enough: five-hour from 20%
 //! (80% left), weekly from 40% (60% left). Its countdown shows and hides with
-//! it. The git summary also shows when it has nothing but its slow mark.
+//! it. Under a day the countdown is exact; from a day on it counts the working
+//! days left. The git summary also shows when it has nothing but its slow mark.
 
 use super::branch::{Head, Upstream};
 use super::diff::Changes;
 use super::operation::Operation;
 use super::repo::Repo;
 use super::style::{Color, Joiner, Painted};
+use super::workday::Calendar;
 
 use inceptool_driver_claude::statusline::{
     Agent, Cost, Model, RateLimitWindow, RateLimits, Text, Vim, Worktree,
@@ -102,9 +104,25 @@ struct Signed(char, u64);
 #[derive(Debug, Clone, Copy)]
 struct Labeled<'a>(&'static str, &'a str);
 
-/// A span of seconds, shown as whole days or as `h:mm`.
+/// How long until a window resets.
 #[derive(Debug, Clone, Copy)]
-struct Countdown(u64);
+enum Countdown {
+    /// Less than a day, in seconds, shown as `h:mm`.
+    Clock(u64),
+    /// Working days left, shown as `Nd`.
+    Days(u64),
+}
+
+impl Countdown {
+    #[must_use = "returns the countdown only while the reset is ahead"]
+    fn new(now: u64, reset: u64, calendar: &Calendar) -> Option<Self> {
+        match reset.saturating_sub(now) {
+            0 => None,
+            secs @ ..SECS_PER_DAY => Some(Self::Clock(secs)),
+            _ => calendar.days_left(now, reset).map(Self::Days),
+        }
+    }
+}
 
 impl<'a> ModelName<'a> {
     /// Falls back to a generic name when the payload has none.
@@ -123,23 +141,26 @@ impl<'a> ModelName<'a> {
 
 impl Limit {
     #[must_use = "returns the segment only once the window is used enough"]
-    pub(super) fn five_hour(limits: RateLimits, now: u64) -> Option<Self> {
-        Self::new(limits.five_hour?, FIVE_HOUR_SHOWN_FROM_PCT, now)
+    pub(super) fn five_hour(limits: RateLimits, now: u64, calendar: &Calendar) -> Option<Self> {
+        Self::new(limits.five_hour?, FIVE_HOUR_SHOWN_FROM_PCT, now, calendar)
     }
 
     #[must_use = "returns the segment only once the window is used enough"]
-    pub(super) fn week(limits: RateLimits, now: u64) -> Option<Self> {
-        Self::new(limits.seven_day?, WEEK_SHOWN_FROM_PCT, now)
+    pub(super) fn week(limits: RateLimits, now: u64, calendar: &Calendar) -> Option<Self> {
+        Self::new(limits.seven_day?, WEEK_SHOWN_FROM_PCT, now, calendar)
     }
 
     #[must_use = "returns the segment only once the window is used enough"]
-    fn new(window: RateLimitWindow, shown_from: f64, now: u64) -> Option<Self> {
+    fn new(
+        window: RateLimitWindow,
+        shown_from: f64,
+        now: u64,
+        calendar: &Calendar,
+    ) -> Option<Self> {
         let pct = window.used_percentage.filter(|&pct| pct >= shown_from)?;
         let resets_in = window
             .resets_at
-            .map(|at| at.saturating_sub(now))
-            .filter(|&secs| secs > 0)
-            .map(Countdown);
+            .and_then(|at| Countdown::new(now, at, calendar));
 
         Some(Self { pct, resets_in })
     }
@@ -349,12 +370,10 @@ impl fmt::Display for Percent {
 
 impl fmt::Display for Countdown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let secs = self.0;
-        let days = secs.checked_div(SECS_PER_DAY).unwrap_or_default();
-
-        if days > 0 {
-            return write!(f, "{days}d");
-        }
+        let secs = match *self {
+            Self::Days(days) => return write!(f, "{days}d"),
+            Self::Clock(secs) => secs,
+        };
 
         let hours = secs.checked_div(SECS_PER_HOUR).unwrap_or_default();
         let minutes = secs

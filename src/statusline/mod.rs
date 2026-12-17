@@ -2,7 +2,8 @@
 //!
 //! Renders the Claude Code status line for `inceptool statusline`. It is not a
 //! hook: Claude Code pipes a session snapshot to the command and shows
-//! whatever it prints, so no stage pipeline or configuration is involved.
+//! whatever it prints, so no stage pipeline is involved. The only
+//! configuration it reads is the working hours.
 //!
 //! ## Core Design
 //!
@@ -20,6 +21,7 @@
 //! - `branch` tells what is checked out and how far it is from upstream,
 //! - `operation` tells whether a rebase or merge is under way,
 //! - `diff` counts the changed lines and the untracked files,
+//! - `workday` counts the days left until a rate limit resets,
 //! - `width` finds the width of the tmux pane, which Claude Code does not pass on.
 //!
 //! ## Flow
@@ -49,5 +51,7 @@ mod repo;
 mod segment;
 mod style;
 mod width;
+mod workday;
 
 pub use render::{Options, run};
+pub use workday::{Workday, WorkdayError};

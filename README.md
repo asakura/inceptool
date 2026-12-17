@@ -53,7 +53,8 @@ Commands:
   bar labelled at 100k (`compact`) and marked with `┃` at 150k (`COMPACT NOW`,
   red once reached and followed by the token count) tokens, five-hour
   usage (once 80% or less is left) and weekly usage (once 60% or less is left)
-  with the time until each resets, a git summary (the branch unless it is the
+  with the time until each resets (working days left once that is a day or
+  more, see [Configuration](#configuration)), a git summary (the branch unless it is the
   default one, commits ahead of and behind its upstream, a rebase or merge under way
   with its files in conflict, uncommitted lines
   added (untracked files included) and removed, untracked files; marked `⧗`, and without the untracked lines, while git is too slow to ask on every
@@ -96,6 +97,17 @@ everything else at its default:
 ```toml
 [hooks.rtk]
 enabled = false
+```
+
+The status line counts the days until a rate limit resets in working days: a
+date counts when at least half of its working hours are still ahead of you and
+before the reset. Weekends count like any other day. The hours are in local
+time and default to 09:00–19:00:
+
+```toml
+[statusline.workday]
+start = "08:30"
+end = "17:00"
 ```
 
 `read-write-guard`'s guarded-file rules can be extended or overridden the

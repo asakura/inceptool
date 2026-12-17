@@ -1,6 +1,7 @@
 use super::raw_hook_config::RawHookConfig;
 use super::read_write_guard_raw_config::ReadWriteGuardRawConfig;
 use super::rule::RawRule;
+use super::statusline_raw_config::StatuslineRawConfig;
 use crate::config::{ConfigError, settings::Settings};
 
 use inceptool_stages::read_write_guard::Rule;
@@ -31,6 +32,8 @@ pub struct RawConfig {
     pub(super) hooks: BTreeMap<Cow<'static, str>, RawHookConfig>,
     #[serde(default, rename = "read-write-guard")]
     pub(super) read_write_guard: ReadWriteGuardRawConfig,
+    #[serde(default, skip_serializing_if = "StatuslineRawConfig::is_empty")]
+    pub(super) statusline: StatuslineRawConfig,
 }
 
 /// Renders `path` for [`ConfigError::Read`]/[`ConfigError::Parse`]; shared
@@ -97,6 +100,7 @@ impl RawConfig {
 impl From<RawConfig> for Settings {
     fn from(raw: RawConfig) -> Self {
         Self {
+            workday: raw.statusline.workday(),
             hooks: raw
                 .hooks
                 .into_iter()
@@ -119,6 +123,7 @@ impl From<RawConfig> for Settings {
 impl From<Settings> for RawConfig {
     fn from(settings: Settings) -> Self {
         Self {
+            statusline: settings.workday.into(),
             hooks: settings
                 .hooks
                 .into_iter()
