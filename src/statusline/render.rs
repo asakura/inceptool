@@ -349,14 +349,19 @@ mod tests {
         #[case::below(99_999, "")]
         #[case::compact(100_000, " compact")]
         #[case::almost_compact_now(149_999, " compact")]
-        #[case::compact_now(150_000, " COMPACT NOW")]
+        #[case::compact_now(150_000, " COMPACT NOW                        \u{2503} 150.0k")]
+        #[case::compact_now_size(160_100, " COMPACT NOW                        \u{2503} 160.1k")]
+        #[case::compact_now_million(
+            1_000_000,
+            " COMPACT NOW                        \u{2503} 1000.0k"
+        )]
         fn bar_label(#[case] tokens: u32, #[case] label: &str) -> Result<(), TestError> {
             let mut json = String::from(r#"{"context_window":{"total_input_tokens":"#);
             json.push_str(&tokens.to_string());
             json.push_str("}}");
 
             let mut bar = label.to_owned();
-            bar.extend(BAR.chars().skip(label.len()));
+            bar.extend(BAR.chars().skip(label.chars().count()));
 
             assert_eq!(
                 line(&json, 0, Options::default())?,
