@@ -48,7 +48,7 @@ const PATH_END: char = '\0';
 /// How many bytes of untracked files one refresh reads at most.
 const READ_BUDGET: u64 = 0x0100_0000;
 /// How far into a file git looks for the NUL byte that makes it binary.
-const BINARY_PROBE_LEN: usize = 8_000;
+const BINARY_PROBE_LEN: u64 = 8_000;
 const DIFF_CALL: &str = "diff";
 const DIFF_ARGS: [&str; 5] = [
     "diff",
@@ -144,7 +144,7 @@ pub(super) fn untracked(git: &mut Git<'_, '_>, dir: &Path) -> Option<Untracked> 
 }
 
 /// Counts the lines of the file at `path` as git would, taking its size off
-/// `budget`. Only regular files are opened, so a FIFO cannot block the caller.
+/// `budget` once its start shows it is not binary. Only regular files are opened, so a FIFO cannot block the caller.
 #[must_use = "returns the line count, if the file could be counted"]
 fn lines_in(path: &Path, budget: &mut u64) -> Option<u64> {
     let metadata = fs::symlink_metadata(path).ok()?;
@@ -154,17 +154,19 @@ fn lines_in(path: &Path, budget: &mut u64) -> Option<u64> {
     if !metadata.is_file() {
         return None;
     }
-    *budget = budget.checked_sub(metadata.len())?;
 
+    let mut file = File::open(path).ok()?.take(metadata.len());
     let mut bytes = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(metadata.len())
+    file.by_ref()
+        .take(BINARY_PROBE_LEN)
         .read_to_end(&mut bytes)
         .ok()?;
-    if bytes.iter().take(BINARY_PROBE_LEN).any(|&byte| byte == 0) {
+    if bytes.contains(&0) {
         return None;
     }
+
+    *budget = budget.checked_sub(metadata.len())?;
+    file.read_to_end(&mut bytes).ok()?;
 
     u64::try_from(bytes.split_inclusive(|&byte| byte == b'\n').count()).ok()
 }
@@ -239,6 +241,31 @@ mod tests {
             let count = untracked(&mut Git::new(&inner, 0, Cache::default()), &inner);
 
             assert_eq!(count.map(|count| count.files), Some(2));
+            Ok(())
+        }
+    }
+
+    mod lines_in {
+        use super::*;
+
+        const BUDGET: u64 = 100;
+
+        #[rstest]
+        #[case::text(b"one\ntwo\n", Some(2), 92)]
+        #[case::binary(b"one\n\0two\n", None, BUDGET)]
+        #[case::binary_over_budget(&[0; 200], None, BUDGET)]
+        #[case::text_over_budget(&[b'a'; 200], None, BUDGET)]
+        fn charges_text_only(
+            #[case] content: &[u8],
+            #[case] lines: Option<u64>,
+            #[case] left: u64,
+        ) -> Result<(), TestError> {
+            let dir = tempfile::TempDir::new()?;
+            let path = dir.path().join("file");
+            fs::write(&path, content)?;
+            let mut budget = BUDGET;
+
+            assert_eq!((lines_in(&path, &mut budget), budget), (lines, left));
             Ok(())
         }
     }
