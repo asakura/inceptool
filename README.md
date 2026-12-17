@@ -230,24 +230,55 @@ outputs = { nixpkgs, inceptool-flake, ... }: {
 };
 ```
 
-The flake also exports two Home Manager modules. Neither installs the binary.
+The flake also exports two Home Manager modules:
 
-- `homeModules.default` adds `programs.inceptool.settings`, which is written to
-  `~/.config/inceptool/inceptool.toml`.
+- `homeModules.default` adds `programs.inceptool`.
 - `homeModules.stylix` imports it and adds the `stylix.targets.inceptool` target,
   which fills `[statusline.palette]` from the stylix color scheme. It requires
   stylix's Home Manager module.
 
+| Option under `programs.inceptool` | Default | Description |
+| --- | --- | --- |
+| `enable` | `false` | Turns on everything below. |
+| `package` | `pkgs.inceptool` | Package to install and run. `null` installs nothing and runs `inceptool` from `PATH`. |
+| `verbosity` | `0` | Log file verbosity, `0` to `4` (`-v` to `-vvvv`). |
+| `settings` | `{ }` | Written to `~/.config/inceptool/inceptool.toml`. Takes any key of that file. |
+| `claudeCode.enable` | `false` | Adds inceptool's hooks to `programs.claude-code.settings`, next to your own. |
+| `claudeCode.events` | `[ "PreToolUse" "PostToolUse" ]` | Hook events sent to inceptool. |
+| `claudeCode.statusLine.enable` | `false` | Sets inceptool as Claude Code's status line. Needs `claudeCode.enable`. |
+| `claudeCode.statusLine.cost` | `false` | Passes `--cost`. |
+| `claudeCode.statusLine.modelVersion` | `false` | Passes `--model-version`. |
+| `claudeCode.statusLine.inputCommand` | `null` | Command piped in front of the status line. |
+| `geminiCli.hooks` | read-only | Hooks to assign to your Gemini CLI settings. |
+
 ```nix
 # Inside a Home Manager configuration that already imports stylix
+{ pkgs, ... }:
 {
   imports = [ inputs.inceptool.homeModules.stylix ];
 
-  programs.inceptool.settings = {
-    statusline.workday.start = "08:30";
+  programs.claude-code.enable = true;
 
-    # Any color set here wins over the one from stylix.
-    statusline.palette.blue = "#ff0000";
+  programs.inceptool = {
+    enable = true;
+    package = inputs.inceptool.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    verbosity = 2;
+
+    claudeCode = {
+      enable = true;
+      statusLine.enable = true;
+    };
+
+    settings = {
+      hooks.pre-commit-runner.enabled = false;
+      statusline.workday = {
+        start = "08:30";
+        end = "17:30";
+      };
+
+      # Any color set here wins over the one from stylix.
+      statusline.palette.blue = "#ff0000";
+    };
   };
 }
 ```
