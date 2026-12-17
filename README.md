@@ -51,7 +51,7 @@ Commands:
 - `inceptool statusline` — render the Claude Code
   [status line](https://code.claude.com/docs/en/statusline): model, a context
   bar labelled at 100k (`compact`) and marked with `┃` at 150k (`COMPACT NOW`,
-  red once reached) tokens, five-hour
+  red once reached and followed by the token count) tokens, five-hour
   usage (once 80% or less is left) and weekly usage (once 60% or less is left)
   with the time until each resets, a git summary (the branch unless it is the
   default one, commits ahead of and behind its upstream, a rebase or merge under way
