@@ -13,4 +13,4 @@ mod settings;
 mod sources;
 
 pub use error::ConfigError;
-pub use resolved::{Config, project_dirs};
+pub use resolved::{Config, project_dirs, statusline_workday};

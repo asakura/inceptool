@@ -1402,6 +1402,7 @@ dependencies = [
  "inceptool-protocol",
  "inceptool-stages",
  "insta",
+ "jiff",
  "miette",
  "predicates",
  "rstest",

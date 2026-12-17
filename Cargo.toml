@@ -60,6 +60,11 @@ insta = { version = "1.48", default-features = false, features = [
   "json",
   "redactions",
 ] }
+jiff = { version = "1.0", default-features = false, features = [
+  "std",
+  "tz-system",
+  "tzdb-zoneinfo",
+] }
 miette = { version = "7.6", default-features = false, features = ["fancy"] }
 phf_codegen = { version = "0.14", default-features = false }
 predicates = { version = "3.1", default-features = false }
@@ -234,6 +239,8 @@ inceptool_driver-gemini.workspace = true
 inceptool_engine.workspace = true
 inceptool_protocol.workspace = true
 inceptool_stages.workspace = true
+# Local time and DST for the status line's countdown; already built for gix.
+jiff.workspace = true
 miette.workspace = true
 serde.workspace = true
 serde_json.workspace = true

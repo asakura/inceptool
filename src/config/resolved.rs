@@ -1,5 +1,7 @@
 use super::{ConfigError, raw_config::RawConfig, settings::Settings, sources::Sources};
 
+use crate::statusline::Workday;
+
 use inceptool_stages::read_write_guard::RuleSet;
 
 use std::{
@@ -16,6 +18,26 @@ use std::{
 /// locations.
 pub fn project_dirs() -> Option<directories::ProjectDirs> {
     directories::ProjectDirs::from("", "", "inceptool")
+}
+
+/// Returns the working hours configured for a session in `cwd`, from the same
+/// files as [`Config::load`]. A file that fails to load is logged and skipped.
+#[must_use = "returns the configured hours; has no side effects besides logging"]
+pub fn statusline_workday(cwd: Option<&Path>) -> Workday {
+    let dirs = project_dirs();
+    let user_dir = dirs.as_ref().map(directories::ProjectDirs::config_dir);
+
+    workday_from(&Sources::discover(user_dir, cwd))
+}
+
+fn workday_from(sources: &Sources) -> Workday {
+    let mut settings = Settings::default();
+
+    for path in sources.files() {
+        settings.merge_file(path);
+    }
+
+    settings.workday.unwrap_or_default()
 }
 
 /// Fully loaded configuration: the merged settings and the repository they
@@ -90,5 +112,50 @@ impl Config {
     )]
     pub fn to_toml(self) -> Result<String, ConfigError> {
         RawConfig::from(self.settings).to_toml()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use rstest::rstest;
+
+    use std::{fs, io};
+
+    #[derive(thiserror::Error, Debug)]
+    enum TestError {
+        #[error(transparent)]
+        Io(#[from] io::Error),
+        #[error("Test failure: {0}")]
+        Failure(String),
+    }
+
+    mod workday_from {
+        use super::*;
+
+        const HOURS: &str = "[statusline.workday]\nstart = \"07:00\"\nend = \"15:00\"\n";
+
+        #[rstest]
+        #[case::no_file(None, ["09:00", "19:00"])]
+        #[case::no_table(Some("[hooks.rtk]\nenabled = false\n"), ["09:00", "19:00"])]
+        #[case::configured(Some(HOURS), ["07:00", "15:00"])]
+        fn reads_the_layer_or_defaults(
+            #[case] content: Option<&str>,
+            #[case] expected: [&str; 2],
+        ) -> Result<(), TestError> {
+            let dir = tempfile::tempdir()?;
+            if let Some(content) = content {
+                fs::write(dir.path().join("inceptool.toml"), content)?;
+            }
+
+            let workday = workday_from(&Sources::discover(Some(dir.path()), None));
+
+            if workday.written() != expected {
+                return Err(TestError::Failure(workday.written().join("-")));
+            }
+
+            Ok(())
+        }
     }
 }

@@ -8,11 +8,13 @@ use super::segment::{
 };
 use super::style::{Color, Joiner, Painted};
 use super::width::pane_width;
+use super::workday::{Calendar, Workday};
 
-use crate::config::project_dirs;
+use crate::config::{project_dirs, statusline_workday};
 
 use inceptool_driver_claude::statusline::StatusLineInput;
 
+use jiff::tz::TimeZone;
 use miette::{IntoDiagnostic as _, Result};
 
 use std::fmt;
@@ -22,6 +24,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The directory under the cache dir that holds the git call caches.
 const CACHE_DIR: &str = "statusline";
+/// What days are counted with until the caller says otherwise.
+static UTC: Calendar = Calendar::new(TimeZone::UTC, Workday::DEFAULT);
 
 /// What the status line shows beyond its defaults.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -37,6 +41,7 @@ pub struct Options {
 pub struct StatusLine<'a> {
     input: &'a StatusLineInput<'a>,
     now: u64,
+    calendar: &'a Calendar,
     options: Options,
     repo: Option<&'a Repo>,
     width: Option<usize>,
@@ -49,10 +54,19 @@ impl<'a> StatusLine<'a> {
         Self {
             input,
             now,
+            calendar: &UTC,
             options,
             repo: None,
             width: None,
         }
+    }
+
+    /// Counts the days until a reset in `calendar`, in place of the default
+    /// hours in UTC.
+    #[must_use = "returns the updated value; the original is unchanged"]
+    pub const fn with_calendar(mut self, calendar: &'a Calendar) -> Self {
+        self.calendar = calendar;
+        self
     }
 
     /// Wraps the lines at `width` columns, for a terminal that does not.
@@ -87,8 +101,8 @@ impl fmt::Display for StatusLine<'_> {
         let mut summary = Joiner::new(f, "").wrapped_at(self.width);
         summary.push(Some(model))?;
         summary.push(Some(ContextBar::new(window)))?;
-        summary.push(Limit::five_hour(limits, self.now))?;
-        summary.push(Limit::week(limits, self.now))?;
+        summary.push(Limit::five_hour(limits, self.now, self.calendar))?;
+        summary.push(Limit::week(limits, self.now, self.calendar))?;
         summary.push(cost)?;
         let git = GitSummary::new(self.repo, counters);
         summary.push(git)?;
@@ -122,10 +136,13 @@ pub fn run(options: Options) -> Result<()> {
     match StatusLineInput::from_json(&json) {
         Ok(input) => {
             let cache_root = project_dirs().map(|dirs| dirs.cache_dir().join(CACHE_DIR));
-            let repo = input.cwd.as_ref().map_or_else(Repo::default, |cwd| {
-                Repo::read(Path::new(cwd.as_str()), now, cache_root.as_deref())
+            let cwd = input.cwd.as_ref().map(|cwd| Path::new(cwd.as_str()));
+            let repo = cwd.map_or_else(Repo::default, |cwd| {
+                Repo::read(cwd, now, cache_root.as_deref())
             });
+            let calendar = Calendar::new(TimeZone::system(), statusline_workday(cwd));
             let status = StatusLine::new(&input, now, options)
+                .with_calendar(&calendar)
                 .with_repo(&repo)
                 .with_width(pane_width());
 
@@ -149,6 +166,7 @@ mod tests {
 
     use inceptool_driver_claude::error::ClaudeDriverError;
 
+    use jiff::tz::offset;
     use rstest::rstest;
 
     const NOW: u64 = 1_000_000;
@@ -226,6 +244,29 @@ mod tests {
     mod status_line {
         use super::*;
 
+        /// 36 hours before the reset, at 13:46 UTC.
+        #[rstest]
+        #[case::office_hours_in_utc(0, "09:00", "19:00", "~2d")]
+        #[case::shorter_afternoon(0, "08:00", "16:00", "~1d")]
+        #[case::same_hours_far_east(10, "09:00", "19:00", "~1d")]
+        fn days_follow_the_calendar(
+            #[case] hours: i8,
+            #[case] start: &str,
+            #[case] end: &str,
+            #[case] expected: &str,
+        ) -> Result<(), TestError> {
+            let json =
+                r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1129600}}}"#;
+            let input = StatusLineInput::from_json(json)?;
+            let workday = Workday::parse(start, end)
+                .map_err(|error| TestError::Failure(error.to_string()))?;
+            let calendar = Calendar::new(TimeZone::fixed(offset(hours)), workday);
+            let status = StatusLine::new(&input, NOW, Options::default()).with_calendar(&calendar);
+
+            assert!(strip_ansi(&status.to_string()).ends_with(expected));
+            Ok(())
+        }
+
         #[rstest]
         #[case::defaults("{}", "Claude", "")]
         #[case::null_model(r#"{"model":null}"#, "Claude", "")]
@@ -276,7 +317,7 @@ mod tests {
         #[case::week_days(
             r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1345599}}}"#,
             "Claude",
-            " \u{2503} 62% \u{21ba} ~3d"
+            " \u{2503} 62% \u{21ba} ~4d"
         )]
         #[case::week_one_day(
             r#"{"rate_limits":{"seven_day":{"used_percentage":62,"resets_at":1086400}}}"#,

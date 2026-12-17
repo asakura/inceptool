@@ -1,6 +1,6 @@
 //! The TOML-facing mirror of the merged settings: every type in this module and its
 //! submodules ([`access`], [`raw_hook_config`], [`read_write_guard_raw_config`],
-//! [`rule`]) exists only to describe what a user may write in
+//! [`rule`], [`statusline_raw_config`]) exists only to describe what a user may write in
 //! `inceptool.toml` (or the embedded base config) and to convert that,
 //! field by field, into the stage-facing types the rest of the binary uses
 //! ([`inceptool_stages::read_write_guard::Rule`],
@@ -30,6 +30,7 @@ mod document;
 mod raw_hook_config;
 mod read_write_guard_raw_config;
 mod rule;
+mod statusline_raw_config;
 
 pub(super) use document::RawConfig;
 
@@ -40,6 +41,7 @@ mod tests {
     use super::{
         access::RawAccess, raw_hook_config::RawHookConfig,
         read_write_guard_raw_config::ReadWriteGuardRawConfig, rule::RawRule,
+        statusline_raw_config::StatuslineRawConfig,
     };
     use crate::config::{ConfigError, settings::Settings};
 
@@ -307,6 +309,7 @@ mod tests {
             let raw = RawConfig {
                 hooks: BTreeMap::from([(Cow::Borrowed("rtk"), RawHookConfig { enabled: false })]),
                 read_write_guard: ReadWriteGuardRawConfig::default(),
+                statusline: StatuslineRawConfig::default(),
             };
 
             let config = Settings::from(raw);
@@ -324,6 +327,7 @@ mod tests {
             let raw = RawConfig {
                 hooks: BTreeMap::from([(Cow::Borrowed("rtk"), RawHookConfig { enabled: false })]),
                 read_write_guard: ReadWriteGuardRawConfig::default(),
+                statusline: StatuslineRawConfig::default(),
             };
 
             let config = Settings::from(raw);
