@@ -1,7 +1,7 @@
 use super::raw_hook_config::RawHookConfig;
 use super::read_write_guard_raw_config::ReadWriteGuardRawConfig;
 use super::rule::RawRule;
-use crate::config::{Config, ConfigError};
+use crate::config::{ConfigError, settings::Settings};
 
 use inceptool_stages::read_write_guard::Rule;
 
@@ -10,17 +10,16 @@ use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap, fs, io, path::Path};
 
 /// The embedded base config: built-in defaults for every stage, in the same
-/// shape as a user `inceptool.toml`. Parsed by [`RawConfig::parse_base_config`]
-/// and resolved into a [`Config`] exactly like any other layer, then merged
-/// with user layers via [`Config::merge`] — the binary has no separate
+/// shape as a user `inceptool.toml`. Parsed by [`RawConfig::parse_base_config`],
+/// with user layers merged on top like any other — the binary has no separate
 /// "built-in" code path.
 const BASE_CONFIG_TOML: &str = include_str!("../base.toml");
 
 /// Intermediate deserialization view of `inceptool.toml` (or the embedded
 /// base config); never exposed publicly. Mirrors the TOML shape exactly —
-/// [`Config`] is built from this via [`TryFrom`]. See the module doc for
+/// [`Settings`] is built from this via [`From`]. See the module doc for
 /// why this layer exists rather than deserializing straight into
-/// [`Config`]'s own field types.
+/// [`Settings`]'s own field types.
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 #[expect(
@@ -82,7 +81,7 @@ impl RawConfig {
     }
 
     /// Renders `self` as TOML text, for `inceptool config` (see
-    /// [`Config::to_toml`]).
+    /// [`Config::to_toml`](crate::config::Config::to_toml)).
     ///
     /// # Errors
     ///
@@ -95,11 +94,9 @@ impl RawConfig {
     }
 }
 
-impl TryFrom<RawConfig> for Config {
-    type Error = ConfigError;
-
-    fn try_from(raw: RawConfig) -> Result<Self, Self::Error> {
-        Ok(Self {
+impl From<RawConfig> for Settings {
+    fn from(raw: RawConfig) -> Self {
+        Self {
             hooks: raw
                 .hooks
                 .into_iter()
@@ -111,33 +108,24 @@ impl TryFrom<RawConfig> for Config {
                 .into_iter()
                 .map(Rule::from)
                 .collect(),
-            repo_root: None,
-        })
+        }
     }
 }
 
-/// Inverse of [`TryFrom<RawConfig> for Config`] above: renders a resolved
-/// [`Config`] back into the TOML-facing [`RawConfig`] shape, for `inceptool
-/// config` (the `git config --list` equivalent for this binary). Unlike
-/// that direction, this one can't fail — `Config` is already valid data,
-/// just reshaped. Takes `config` by value rather than `&Config`: every
-/// caller is done with it afterward, so each hook name and rule can move
-/// into its `RawConfig` counterpart instead of being cloned.
-///
-/// This reflects the *merged* result only: built-in vs. user-layer
-/// provenance isn't tracked anywhere past [`Config::merge`], so e.g. a
-/// built-in rule a user override replaced is indistinguishable here from
-/// one that was always user-supplied.
-impl From<Config> for RawConfig {
-    fn from(config: Config) -> Self {
+/// Renders merged [`Settings`] back into the TOML-facing shape, for `inceptool
+/// config`. Built-in vs. user-layer provenance isn't tracked, so a built-in
+/// rule a user override replaced is indistinguishable from one that was always
+/// user-supplied.
+impl From<Settings> for RawConfig {
+    fn from(settings: Settings) -> Self {
         Self {
-            hooks: config
+            hooks: settings
                 .hooks
                 .into_iter()
                 .map(|(name, enabled)| (name, RawHookConfig { enabled }))
                 .collect(),
             read_write_guard: ReadWriteGuardRawConfig {
-                rules: config
+                rules: settings
                     .read_write_guard_rules
                     .into_iter()
                     .map(RawRule::from)
