@@ -79,12 +79,13 @@ Stages can be switched on or off via an `inceptool.toml` file, using a
 `[hooks.<name>]` table with an `enabled` flag. If a hook isn't mentioned at
 all, it's enabled by default.
 
-Config is loaded in two layers and merged together:
+Config is loaded in up to three layers and merged together:
 
 1. User-level config from your XDG config dir (e.g.
    `~/.config/inceptool/inceptool.toml` on Linux), loaded first.
-2. A project-local `inceptool.toml` in the current working directory, loaded
-   second and overriding the user-level config on a per-hook basis.
+2. `inceptool.toml` at the root of the enclosing git repository.
+3. `inceptool.toml` in the current working directory, when that is not the
+   repository root. Later layers override earlier ones on a per-hook basis.
 
 The stages you can toggle are: `rtk`, `guardrails`, `read-write-guard`,
 `format`, `lint`, `flake-lock-summarization`, and `pre-commit-runner`.

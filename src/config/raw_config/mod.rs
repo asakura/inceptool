@@ -1,9 +1,9 @@
-//! The TOML-facing mirror of [`Config`](crate::config::Config): every type in this module and its
+//! The TOML-facing mirror of the merged settings: every type in this module and its
 //! submodules ([`access`], [`raw_hook_config`], [`read_write_guard_raw_config`],
 //! [`rule`]) exists only to describe what a user may write in
 //! `inceptool.toml` (or the embedded base config) and to convert that,
 //! field by field, into the stage-facing types the rest of the binary uses
-//! ([`Config`](crate::config::Config), [`inceptool_stages::read_write_guard::Rule`],
+//! ([`inceptool_stages::read_write_guard::Rule`],
 //! [`inceptool_stages::read_write_guard::Access`]).
 //!
 //! That conversion boundary is deliberate, not incidental:
@@ -19,13 +19,11 @@
 //! actually about catching user typos) and convert via [`From`] into
 //! [`Rule`](inceptool_stages::read_write_guard::Rule)/[`Access`](inceptool_stages::read_write_guard::Access).
 //! [`RawConfig`] itself follows the same pattern one level up, converting
-//! into [`Config`](crate::config::Config) via [`TryFrom`].
+//! into the merged settings via [`From`].
 //!
 //! [`RawConfig`] only ever describes a single layer (the embedded base
 //! config, or one `inceptool.toml`): it has no merge logic of its own.
-//! Combining layers is [`Config::merge`](crate::config::Config::merge)'s job, once each layer has already
-//! been resolved into the stage-facing shape — see that method's doc for
-//! why multi-layer merging belongs there rather than here.
+//! Combining layers is the job of the sibling `settings` module.
 
 mod access;
 mod document;
@@ -43,7 +41,7 @@ mod tests {
         access::RawAccess, raw_hook_config::RawHookConfig,
         read_write_guard_raw_config::ReadWriteGuardRawConfig, rule::RawRule,
     };
-    use crate::config::{Config, ConfigError};
+    use crate::config::{ConfigError, settings::Settings};
 
     use inceptool_stages::read_write_guard::Access;
 
@@ -145,12 +143,12 @@ mod tests {
         }
     }
 
-    mod try_from {
+    mod into_settings {
         use super::*;
 
         #[rstest]
         fn built_ins_are_present_by_default() -> Result<(), TestError> {
-            let config = Config::try_from(RawConfig::parse_base_config()?)?;
+            let config = Settings::from(RawConfig::parse_base_config()?);
 
             assert!(config.read_write_guard_rules().get("Cargo.lock").is_some());
 
@@ -166,7 +164,7 @@ mod tests {
                 access: RawAccess::DenyRead,
             });
 
-            let config = Config::try_from(raw)?;
+            let config = Settings::from(raw);
 
             let (rule, _) = config
                 .read_write_guard_rules()
@@ -198,7 +196,7 @@ mod tests {
         fn original_built_in_lockfiles_are_present(
             #[case] file_name: &str,
         ) -> Result<(), TestError> {
-            let config = Config::try_from(RawConfig::parse_base_config()?)?;
+            let config = Settings::from(RawConfig::parse_base_config()?);
 
             assert!(config.read_write_guard_rules().get(file_name).is_some());
 
@@ -214,7 +212,7 @@ mod tests {
                 access: RawAccess::DenyRead,
             });
 
-            let config = Config::try_from(raw)?;
+            let config = Settings::from(raw);
 
             assert!(config.read_write_guard_rules().get("custom.lock").is_some());
             assert!(config.read_write_guard_rules().get("Cargo.lock").is_some());
@@ -297,7 +295,7 @@ mod tests {
         #[case::sqlite3_db("/repo/cache.sqlite3")]
         #[case::generic_db("/repo/cache.db")]
         fn built_in_glob_patterns_are_present(#[case] file_path: &str) -> Result<(), TestError> {
-            let config = Config::try_from(RawConfig::parse_base_config()?)?;
+            let config = Settings::from(RawConfig::parse_base_config()?);
 
             assert!(config.read_write_guard_rules().get(file_path).is_some());
 
@@ -305,45 +303,41 @@ mod tests {
         }
 
         #[rstest]
-        fn hooks_resolve_to_enabled_flags() -> Result<(), TestError> {
+        fn hooks_resolve_to_enabled_flags() {
             let raw = RawConfig {
                 hooks: BTreeMap::from([(Cow::Borrowed("rtk"), RawHookConfig { enabled: false })]),
                 read_write_guard: ReadWriteGuardRawConfig::default(),
             };
 
-            let config = Config::try_from(raw)?;
+            let config = Settings::from(raw);
 
             assert!(!config.is_hook_enabled("rtk"));
             assert!(config.is_hook_enabled("pre-commit-runner"));
-
-            Ok(())
         }
     }
 
-    mod from_config {
+    mod from_settings {
         use super::*;
 
         #[rstest]
-        fn preserves_hook_flags() -> Result<(), TestError> {
+        fn preserves_hook_flags() {
             let raw = RawConfig {
                 hooks: BTreeMap::from([(Cow::Borrowed("rtk"), RawHookConfig { enabled: false })]),
                 read_write_guard: ReadWriteGuardRawConfig::default(),
             };
 
-            let config = Config::try_from(raw)?;
+            let config = Settings::from(raw);
             let round_tripped = RawConfig::from(config);
 
             assert_eq!(
                 round_tripped.hooks.get("rtk").map(|hook| hook.enabled),
                 Some(false)
             );
-
-            Ok(())
         }
 
         #[rstest]
         fn preserves_every_rule() -> Result<(), TestError> {
-            let config = Config::try_from(RawConfig::parse_base_config()?)?;
+            let config = Settings::from(RawConfig::parse_base_config()?);
             let base_rule_count = RawConfig::parse_base_config()?.read_write_guard.rules.len();
 
             let round_tripped = RawConfig::from(config);
@@ -355,11 +349,11 @@ mod tests {
 
         #[rstest]
         fn round_trips_through_toml_text() -> Result<(), TestError> {
-            let config = Config::try_from(RawConfig::parse_base_config()?)?;
+            let config = Settings::from(RawConfig::parse_base_config()?);
 
             let toml_text = RawConfig::from(config).to_toml()?;
             let reparsed: RawConfig = toml::from_str(&toml_text)?;
-            let reparsed_config = Config::try_from(reparsed)?;
+            let reparsed_config = Settings::from(reparsed);
 
             let (rule, _) = reparsed_config
                 .read_write_guard_rules()

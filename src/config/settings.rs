@@ -1,0 +1,320 @@
+//! What `inceptool.toml` layers say, merged in order.
+
+use super::raw_config::RawConfig;
+
+use inceptool_stages::read_write_guard::RuleSet;
+
+use std::{borrow::Cow, collections::BTreeMap, mem, path::Path};
+
+/// The merged content of any number of layers. A value no layer mentions stays
+/// absent, and its accessor supplies the default.
+#[derive(Debug, Default)]
+#[expect(
+    clippy::field_scoped_visibility_modifiers,
+    reason = "shared within the config module hierarchy"
+)]
+pub(super) struct Settings {
+    /// Per-stage enable/disable flags, keyed by stage name (e.g. `"rtk"`).
+    pub(super) hooks: BTreeMap<Cow<'static, str>, bool>,
+    /// Guarded-file rules from every layer, the embedded built-ins included.
+    pub(super) read_write_guard_rules: RuleSet,
+}
+
+impl Settings {
+    /// Loads and merges the `inceptool.toml` layer at `path` into `self`, if
+    /// present. A missing file is silently skipped. A file that exists but
+    /// fails to load (read/parse) is
+    /// logged and skipped too, rather than propagated — this binary runs as
+    /// a hook on every tool call, so a malformed *user* config degrades to
+    /// "no override from this layer" instead of failing every invocation.
+    pub(super) fn merge_file(&mut self, path: &Path) {
+        let layer = match RawConfig::load_layer(path) {
+            Ok(Some(raw)) => raw,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::error!(
+                    path = %path.display(),
+                    %error,
+                    "failed to load inceptool.toml layer, ignoring it"
+                );
+                return;
+            }
+        };
+
+        self.merge(Self::from(layer), path);
+    }
+
+    /// Merges `other` (a more specific, later-loaded layer) on top of
+    /// `self`: per-hook overrides win outright; read-write-guard rules from
+    /// both layers accumulate, with overlapping rules reconciled by
+    /// [`Rule::subsumes`](inceptool_stages::read_write_guard::Rule::subsumes) via [`RuleSet`]'s own fold — a later, broader rule
+    /// drops an earlier, more specific one it now fully covers, and a
+    /// same-pattern override is just the case where a rule subsumes its own
+    /// exact pattern. Either way, layering order is preserved end to end,
+    /// same as hooks. `path` identifies `other`'s source, for the override
+    /// trace logged at debug level — `Settings` itself stores only the merged
+    /// result, not which layer contributed it (see
+    /// [`From<Settings> for RawConfig`]'s doc for why per-entry provenance
+    /// isn't tracked further than this).
+    pub(super) fn merge(&mut self, other: Self, path: &Path) {
+        for (name, enabled) in other.hooks {
+            if let Some(&previous) = self.hooks.get(&name)
+                && previous != enabled
+            {
+                tracing::debug!(
+                    path = %path.display(),
+                    hook = %name,
+                    previous,
+                    now = enabled,
+                    "hook override"
+                );
+            }
+
+            self.hooks.insert(name, enabled);
+        }
+
+        for incoming in other.read_write_guard_rules.iter() {
+            for existing in self.read_write_guard_rules.iter() {
+                if !incoming.subsumes(existing) {
+                    continue;
+                }
+
+                if incoming.filename() == existing.filename() {
+                    if incoming.access() != existing.access() {
+                        tracing::debug!(
+                            path = %path.display(),
+                            filename = %incoming.filename(),
+                            previous_access = ?existing.access(),
+                            new_access = ?incoming.access(),
+                            "read-write-guard rule override"
+                        );
+                    }
+                } else {
+                    tracing::debug!(
+                        path = %path.display(),
+                        dropped_filename = %existing.filename(),
+                        subsuming_pattern = %incoming.filename(),
+                        previous_access = ?existing.access(),
+                        new_access = ?incoming.access(),
+                        "read-write-guard rule subsumed and dropped"
+                    );
+                }
+            }
+        }
+
+        self.read_write_guard_rules = mem::take(&mut self.read_write_guard_rules)
+            .into_iter()
+            .chain(other.read_write_guard_rules)
+            .collect();
+    }
+
+    /// Whether the named stage should be registered. Defaults to `true`.
+    #[must_use = "returns whether the hook is enabled; has no side effects"]
+    pub(super) fn is_hook_enabled(&self, name: &str) -> bool {
+        self.hooks.get(name).copied().unwrap_or(true)
+    }
+
+    /// The merged guarded-file rules.
+    #[must_use = "returns the rule set; has no side effects"]
+    pub(super) const fn read_write_guard_rules(&self) -> &RuleSet {
+        &self.read_write_guard_rules
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use inceptool_stages::read_write_guard::{Access, Rule};
+
+    use rstest::rstest;
+
+    use core::assert_matches;
+    use std::{borrow::Cow, fs, io, path::Path};
+
+    #[derive(thiserror::Error, Debug)]
+    enum TestError {
+        #[error(transparent)]
+        Io(#[from] io::Error),
+        #[error("Test failure: {0}")]
+        Failure(String),
+    }
+
+    /// Builds [`Settings`] with exactly the given hooks and rules, for
+    /// exercising [`Settings::merge`] without going through a TOML layer.
+    fn config_with(
+        hooks: impl IntoIterator<Item = (&'static str, bool)>,
+        rules: impl IntoIterator<Item = Rule>,
+    ) -> Settings {
+        Settings {
+            hooks: hooks
+                .into_iter()
+                .map(|(name, enabled)| (Cow::Borrowed(name), enabled))
+                .collect(),
+            read_write_guard_rules: rules.into_iter().collect(),
+        }
+    }
+
+    mod merge {
+        use super::*;
+
+        #[rstest]
+        fn later_layer_overrides_earlier_hook() {
+            let mut base = config_with([("rtk", true)], []);
+            let other = config_with([("rtk", false)], []);
+
+            base.merge(other, Path::new("layer.toml"));
+
+            assert_eq!(base.hooks.get("rtk"), Some(&false));
+        }
+
+        #[rstest]
+        fn rules_from_both_layers_accumulate() {
+            let mut base = config_with([], [Rule::new(Cow::Borrowed("a.lock"), Access::DenyRead)]);
+            let other = config_with([], [Rule::new(Cow::Borrowed("b.lock"), Access::DenyRead)]);
+
+            base.merge(other, Path::new("layer.toml"));
+
+            assert!(base.read_write_guard_rules.get("a.lock").is_some());
+            assert!(base.read_write_guard_rules.get("b.lock").is_some());
+        }
+
+        #[rstest]
+        fn later_layer_rule_overrides_earlier_for_same_filename() -> Result<(), TestError> {
+            let mut base = config_with(
+                [],
+                [Rule::new(Cow::Borrowed("Cargo.lock"), Access::DenyRead)],
+            );
+
+            let other = config_with(
+                [],
+                [Rule::new(
+                    Cow::Borrowed("Cargo.lock"),
+                    Access::DenyWrite {
+                        hint: Cow::Borrowed("<hint>"),
+                        note: Cow::Borrowed("<note>"),
+                    },
+                )],
+            );
+
+            base.merge(other, Path::new("layer.toml"));
+
+            let (rule, _) = base
+                .read_write_guard_rules
+                .get("Cargo.lock")
+                .ok_or_else(|| TestError::Failure("expected Cargo.lock rule".into()))?;
+
+            assert_matches!(rule.access(), Access::DenyWrite { .. });
+
+            Ok(())
+        }
+
+        #[rstest]
+        fn later_broader_glob_rule_drops_earlier_more_specific_rule() -> Result<(), TestError> {
+            let mut base = config_with(
+                [],
+                [Rule::new(Cow::Borrowed("Cargo.lock"), Access::DenyRead)],
+            );
+
+            let other = config_with(
+                [],
+                [Rule::new(
+                    Cow::Borrowed("*.lock"),
+                    Access::DenyWrite {
+                        hint: Cow::Borrowed("<hint>"),
+                        note: Cow::Borrowed("<note>"),
+                    },
+                )],
+            );
+
+            base.merge(other, Path::new("layer.toml"));
+
+            let (rule, _) = base
+                .read_write_guard_rules
+                .get("Cargo.lock")
+                .ok_or_else(|| {
+                    TestError::Failure("expected a match via the broader glob".into())
+                })?;
+
+            assert_matches!(rule.access(), Access::DenyWrite { .. });
+
+            Ok(())
+        }
+
+        #[rstest]
+        fn reasserted_specific_rule_overrides_a_broader_glob_again() -> Result<(), TestError> {
+            let mut base = config_with(
+                [],
+                [Rule::new(
+                    Cow::Borrowed("*.lock"),
+                    Access::DenyWrite {
+                        hint: Cow::Borrowed("<hint>"),
+                        note: Cow::Borrowed("<note>"),
+                    },
+                )],
+            );
+
+            let other = config_with(
+                [],
+                [Rule::new(Cow::Borrowed("Cargo.lock"), Access::DenyRead)],
+            );
+
+            base.merge(other, Path::new("layer.toml"));
+
+            let (rule, _) = base
+                .read_write_guard_rules
+                .get("Cargo.lock")
+                .ok_or_else(|| TestError::Failure("expected the reasserted exact rule".into()))?;
+
+            assert_matches!(rule.access(), Access::DenyRead);
+
+            Ok(())
+        }
+    }
+
+    mod merge_file {
+        use super::*;
+
+        #[rstest]
+        fn missing_layer_is_skipped() -> Result<(), TestError> {
+            let dir = tempfile::tempdir()?;
+            let mut settings = Settings::default();
+
+            settings.merge_file(&dir.path().join("missing.toml"));
+
+            assert!(settings.hooks.is_empty());
+
+            Ok(())
+        }
+
+        #[rstest]
+        fn malformed_layer_is_skipped_not_propagated() -> Result<(), TestError> {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("inceptool.toml");
+
+            fs::write(&path, "not valid toml {{")?;
+
+            let mut settings = Settings::default();
+            settings.merge_file(&path);
+
+            assert!(settings.hooks.is_empty());
+
+            Ok(())
+        }
+
+        #[rstest]
+        fn valid_layer_is_merged() -> Result<(), TestError> {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("inceptool.toml");
+
+            fs::write(&path, "[hooks.rtk]\nenabled = false\n")?;
+
+            let mut settings = Settings::default();
+            settings.merge_file(&path);
+
+            assert_eq!(settings.hooks.get("rtk"), Some(&false));
+
+            Ok(())
+        }
+    }
+}
