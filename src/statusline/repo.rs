@@ -72,13 +72,20 @@ impl Repo {
         // Listing untracked files can be slow, and a slow call skips the ones
         // after it, so it goes last.
         let untracked = diff::untracked(&mut git, dir);
+        // A call served from the cache can be older than the others: a file
+        // staged since it was listed would be counted by both.
+        let changes = if git.is_slow() {
+            changes
+        } else {
+            changes.map(|changes| changes.with_untracked(untracked))
+        };
 
         let repo = Self {
             head,
             upstream,
             operation,
             conflicts,
-            changes: changes.map(|changes| changes.with_untracked(untracked)),
+            changes,
             untracked: untracked.map(|untracked| untracked.files),
             slow: git.is_slow(),
         };
@@ -95,10 +102,12 @@ impl Repo {
 mod tests {
     use super::*;
 
+    use crate::statusline::cache::Entry;
     use crate::statusline::git::Run;
 
     use rstest::rstest;
 
+    use std::borrow::Cow;
     use std::time::Duration;
     use std::{fs, io};
 
@@ -158,6 +167,47 @@ mod tests {
             let repo = Repo::read_with(dir.path(), 0, None, stub_slow_listing);
 
             assert_eq!(repo.changes, Some(Changes::default()));
+            Ok(())
+        }
+
+        #[rstest]
+        fn stale_listing_adds_no_lines() -> Result<(), TestError> {
+            let dir = tempfile::TempDir::new()?;
+            let root = tempfile::TempDir::new()?;
+            for args in [
+                &["init", "--quiet"][..],
+                &["commit", "--quiet", "--allow-empty", "-m", "initial"],
+            ] {
+                if !git::setup(dir.path(), args)? {
+                    return Err(TestError::Failure(args.join(" ")));
+                }
+            }
+            fs::write(dir.path().join("new"), "one\ntwo\n")?;
+            if !git::setup(dir.path(), &["add", "new"])? {
+                return Err(TestError::Failure("git add".to_owned()));
+            }
+            let mut cache = Cache::default();
+            cache.set(
+                "untracked",
+                Entry {
+                    output: Some(Cow::Borrowed("new\0")),
+                    backoff_secs: 30,
+                    retry_at: 30,
+                },
+            );
+            CacheFile::new(root.path(), dir.path())
+                .ok_or_else(|| TestError::Failure("no file name".to_owned()))?
+                .write(&cache);
+
+            let repo = Repo::read(dir.path(), 0, Some(root.path()));
+
+            assert_eq!(
+                repo.changes,
+                Some(Changes {
+                    added: 2,
+                    removed: 0
+                })
+            );
             Ok(())
         }
 

@@ -15,10 +15,12 @@
 //! an untracked directory included and ignored files left out, and their lines
 //! count as added. Git does not count those lines itself, so the files are
 //! read, up to [`READ_BUDGET`] bytes per refresh; files past the budget,
-//! symlinks' targets and binary files add no lines. Outside a repository, before
-//! the first commit, or without `git`, there is no answer. The command runs in
-//! whatever directory the session is in, so the diff and textconv programs a
-//! repository can configure are turned off.
+//! symlinks' targets and binary files add no lines. While a git call is slow,
+//! untracked lines are left out, since a cached listing may name files the diff
+//! already counts. Outside a repository, before the first commit, or without
+//! `git`, there is no answer. The command runs in whatever directory the session
+//! is in, so the diff and textconv programs a repository can configure are
+//! turned off.
 
 use super::git::Git;
 
