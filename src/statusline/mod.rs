@@ -2,8 +2,8 @@
 //!
 //! Renders the Claude Code status line for `inceptool statusline`. It is not a
 //! hook: Claude Code pipes a session snapshot to the command and shows
-//! whatever it prints, so no stage pipeline is involved. The only
-//! configuration it reads is the working hours.
+//! whatever it prints, so no stage pipeline is involved. From the
+//! configuration it reads only the `[statusline]` table.
 //!
 //! ## Core Design
 //!
@@ -12,8 +12,9 @@
 //! Each line is a list of optional segments:
 //!
 //! - `render` lays out the lines and does the I/O,
+//! - `appearance` holds the configurable limits and colors,
 //! - `segment` decides whether a piece shows and how it looks,
-//! - `style` owns the colors (Catppuccin Frapp\u{e9}) and the separators,
+//! - `style` paints text and owns the separators,
 //! - `bar` draws the context bar,
 //! - `repo` gathers what git reports for one refresh,
 //! - `git` runs git with a deadline and backs off from slow calls,
@@ -40,6 +41,7 @@
 //! A payload that cannot be decoded prints an error line and exits
 //! successfully, since Claude Code hides the output of a failed command.
 
+mod appearance;
 mod bar;
 mod branch;
 mod cache;
@@ -53,5 +55,8 @@ mod style;
 mod width;
 mod workday;
 
+pub use appearance::{
+    Appearance, AppearanceTables, ColorsTable, ContextTable, LimitsTable, PaletteTable,
+};
 pub use render::{Options, run};
 pub use workday::{Workday, WorkdayError};

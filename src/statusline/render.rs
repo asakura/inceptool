@@ -1,16 +1,17 @@
 //! Assembles the segments into lines and connects them to stdin and stdout.
 
+use super::appearance::Appearance;
 use super::bar::ContextBar;
 use super::diff::Changes;
 use super::repo::Repo;
 use super::segment::{
     AgentName, GitSummary, Limit, ModelName, SessionCost, SessionId, VimMode, WorktreeName,
 };
-use super::style::{Color, Joiner, Painted};
+use super::style::{Joiner, Painted, Themed};
 use super::width::pane_width;
 use super::workday::{Calendar, Workday};
 
-use crate::config::{project_dirs, statusline_workday};
+use crate::config::{project_dirs, statusline_config};
 
 use inceptool_driver_claude::statusline::StatusLineInput;
 
@@ -42,6 +43,7 @@ pub struct StatusLine<'a> {
     input: &'a StatusLineInput<'a>,
     now: u64,
     calendar: &'a Calendar,
+    appearance: &'a Appearance,
     options: Options,
     repo: Option<&'a Repo>,
     width: Option<usize>,
@@ -55,6 +57,7 @@ impl<'a> StatusLine<'a> {
             input,
             now,
             calendar: &UTC,
+            appearance: &Appearance::DEFAULT,
             options,
             repo: None,
             width: None,
@@ -66,6 +69,13 @@ impl<'a> StatusLine<'a> {
     #[must_use = "returns the updated value; the original is unchanged"]
     pub const fn with_calendar(mut self, calendar: &'a Calendar) -> Self {
         self.calendar = calendar;
+        self
+    }
+
+    /// Draws with `appearance` in place of the default limits and colors.
+    #[must_use = "returns the updated value; the original is unchanged"]
+    pub const fn with_appearance(mut self, appearance: &'a Appearance) -> Self {
+        self.appearance = appearance;
         self
     }
 
@@ -88,6 +98,7 @@ impl<'a> StatusLine<'a> {
 impl fmt::Display for StatusLine<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let input = self.input;
+        let appearance = self.appearance;
         let window = input.context_window.unwrap_or_default();
         let limits = input.rate_limits.unwrap_or_default();
         let model = ModelName::new(input.model.as_ref(), self.options.model_version);
@@ -99,22 +110,32 @@ impl fmt::Display for StatusLine<'_> {
         let counters = input.cost.map(Changes::from_cost);
 
         let mut summary = Joiner::new(f, "").wrapped_at(self.width);
-        summary.push(Some(model))?;
-        summary.push(Some(ContextBar::new(window)))?;
-        summary.push(Limit::five_hour(limits, self.now, self.calendar))?;
-        summary.push(Limit::week(limits, self.now, self.calendar))?;
-        summary.push(cost)?;
+        summary.push(Some(Themed::new(model, appearance)))?;
+        summary.push(Some(Themed::new(ContextBar::new(window), appearance)))?;
+        summary.push(
+            Limit::five_hour(limits, self.now, self.calendar, appearance.five_hour_from)
+                .map(|limit| Themed::new(limit, appearance)),
+        )?;
+        summary.push(
+            Limit::week(limits, self.now, self.calendar, appearance.week_from)
+                .map(|limit| Themed::new(limit, appearance)),
+        )?;
+        summary.push(cost.map(|cost| Themed::new(cost, appearance)))?;
         let git = GitSummary::new(self.repo, counters);
-        summary.push(git)?;
-        summary.push(SessionId::new(input.session_id.as_ref()))?;
+        summary.push(git.map(|git| Themed::new(git, appearance)))?;
+        summary.push(
+            SessionId::new(input.session_id.as_ref()).map(|id| Themed::new(id, appearance)),
+        )?;
 
         let mut extras = Joiner::new(f, "\n").wrapped_at(self.width);
-        extras.push(VimMode::new(input.vim.as_ref()))?;
-        extras.push(AgentName::new(input.agent.as_ref()))?;
-        extras.push(WorktreeName::new(
-            input.worktree.as_ref(),
-            git.and_then(GitSummary::branch),
-        ))
+        extras.push(VimMode::new(input.vim.as_ref()).map(|vim| Themed::new(vim, appearance)))?;
+        extras.push(
+            AgentName::new(input.agent.as_ref()).map(|agent| Themed::new(agent, appearance)),
+        )?;
+        extras.push(
+            WorktreeName::new(input.worktree.as_ref(), git.and_then(GitSummary::branch))
+                .map(|worktree| Themed::new(worktree, appearance)),
+        )
     }
 }
 
@@ -140,9 +161,11 @@ pub fn run(options: Options) -> Result<()> {
             let repo = cwd.map_or_else(Repo::default, |cwd| {
                 Repo::read(cwd, now, cache_root.as_deref())
             });
-            let calendar = Calendar::new(TimeZone::system(), statusline_workday(cwd));
+            let (workday, appearance) = statusline_config(cwd);
+            let calendar = Calendar::new(TimeZone::system(), workday);
             let status = StatusLine::new(&input, now, options)
                 .with_calendar(&calendar)
+                .with_appearance(&appearance)
                 .with_repo(&repo)
                 .with_width(pane_width());
 
@@ -151,7 +174,11 @@ pub fn run(options: Options) -> Result<()> {
         Err(err) => {
             tracing::error!(error = %err, "invalid status line payload");
             let message = format_args!("Claude # Error: {err}");
-            writeln!(stdout, "{}", Painted::new(Color::Red, message))
+            writeln!(
+                stdout,
+                "{}",
+                Painted::new(Appearance::DEFAULT.palette.red, message)
+            )
         }
     }
     .into_diagnostic()
@@ -205,6 +232,188 @@ mod tests {
         let input = StatusLineInput::from_json(json)?;
 
         Ok(StatusLine::new(&input, NOW, options).to_string())
+    }
+
+    mod appearance {
+        use super::*;
+
+        use crate::statusline::AppearanceTables;
+
+        use toml::de::Error as TomlDeError;
+
+        /// Resolves the `[statusline]` tables written in `toml`.
+        fn configured(text: &str) -> Result<Appearance, TestError> {
+            let fail = |error: TomlDeError| TestError::Failure(error.to_string());
+            let mut root: toml::Table = toml::from_str(text).map_err(fail)?;
+            let mut tables = AppearanceTables::default();
+            if let Some(value) = root.remove("context") {
+                tables.context = value.try_into().map_err(fail)?;
+            }
+            if let Some(value) = root.remove("limits") {
+                tables.limits = value.try_into().map_err(fail)?;
+            }
+            if let Some(value) = root.remove("colors") {
+                tables.colors = value.try_into().map_err(fail)?;
+            }
+            if let Some(value) = root.remove("palette") {
+                tables.palette = value.try_into().map_err(fail)?;
+            }
+
+            Ok(tables.resolve())
+        }
+
+        fn drawn(json: &str, text: &str) -> Result<String, TestError> {
+            let input = StatusLineInput::from_json(json)?;
+            let appearance = configured(text)?;
+
+            Ok(StatusLine::new(&input, NOW, Options::default())
+                .with_appearance(&appearance)
+                .to_string())
+        }
+
+        #[rstest]
+        #[case::default_limit_not_reached(
+            r#"{"context_window":{"total_input_tokens":60000}}"#,
+            "",
+            false
+        )]
+        #[case::configured_limit_reached(
+            r#"{"context_window":{"total_input_tokens":60000}}"#,
+            "[context]\ncompact = 50000",
+            true
+        )]
+        fn compact_label(
+            #[case] json: &str,
+            #[case] text: &str,
+            #[case] shown: bool,
+        ) -> Result<(), TestError> {
+            assert_eq!(strip_ansi(&drawn(json, text)?).contains("compact"), shown);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::window_from_the_payload(1_000_000, "", 2)]
+        #[case::configured_size_wins(1_000_000, "[context]\nsize = 200000", 12)]
+        #[case::no_window_in_the_payload(0, "", 12)]
+        fn bar_scale(
+            #[case] window: u64,
+            #[case] text: &str,
+            #[case] filled: usize,
+        ) -> Result<(), TestError> {
+            let json = if window == 0 {
+                r#"{"context_window":{"total_input_tokens":50000}}"#
+            } else {
+                r#"{"context_window":{"total_input_tokens":50000,"context_window_size":1000000}}"#
+            };
+            let output = drawn(json, text)?;
+            let bright = output
+                .split("\u{1b}[0m")
+                .find_map(|run| run.strip_prefix("\u{1b}[1;38;2;48;52;70;48;2;166;209;137m"))
+                .map_or(0, |run| run.chars().count());
+
+            assert_eq!(bright, filled);
+            Ok(())
+        }
+
+        #[rstest]
+        fn token_count_follows_a_label_that_covers_the_mark() -> Result<(), TestError> {
+            let json =
+                r#"{"context_window":{"total_input_tokens":160000,"context_window_size":1000000}}"#;
+
+            let text = strip_ansi(&drawn(json, "")?);
+
+            assert!(text.contains(" COMPACT NOW 160.0k "), "{text:?}");
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::five_hour_default("five_hour", 15, "", false)]
+        #[case::five_hour_configured("five_hour", 15, "[limits.five_hour]\nshow_from = 10", true)]
+        #[case::week_default("seven_day", 45, "", true)]
+        #[case::week_configured("seven_day", 45, "[limits.week]\nshow_from = 50", false)]
+        fn show_from(
+            #[case] window: &str,
+            #[case] pct: u8,
+            #[case] text: &str,
+            #[case] shown: bool,
+        ) -> Result<(), TestError> {
+            let json = [
+                r#"{"rate_limits":{""#,
+                window,
+                r#"":{"used_percentage":"#,
+                &pct.to_string(),
+                "}}}",
+            ]
+            .concat();
+
+            assert_eq!(strip_ansi(&drawn(&json, text)?).contains('%'), shown);
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::default_green("", "\u{1b}[38;2;166;209;137m60%")]
+        #[case::warn("[colors]\nwarn = 50", "\u{1b}[38;2;229;200;144m60%")]
+        #[case::critical("[colors]\nwarn = 40\ncritical = 55", "\u{1b}[38;2;231;130;132m60%")]
+        fn usage_color(#[case] text: &str, #[case] expected: &str) -> Result<(), TestError> {
+            let json = r#"{"rate_limits":{"five_hour":{"used_percentage":60}}}"#;
+
+            let output = drawn(json, text)?;
+
+            assert!(output.contains(expected), "{output:?}");
+            Ok(())
+        }
+
+        #[rstest]
+        #[case::model(
+            r#"{"model":{"display_name":"Opus"}}"#,
+            "[palette]\nblue = \"#010203\"",
+            "\u{1b}[38;2;1;2;3mOpus"
+        )]
+        #[case::vim(
+            r#"{"vim":{"mode":"NORMAL"}}"#,
+            "[palette]\nmauve = \"#040506\"",
+            "\u{1b}[38;2;4;5;6mNORMAL"
+        )]
+        #[case::session_id(
+            r#"{"session_id":"abc"}"#,
+            "[palette]\noverlay = \"#070809\"",
+            "\u{1b}[38;2;7;8;9mabc"
+        )]
+        #[case::worktree(
+            r#"{"worktree":{"name":"wt"}}"#,
+            "[palette]\nteal = \"#0a0b0c\"",
+            "\u{1b}[38;2;10;11;12mworktree:"
+        )]
+        #[case::git_added(
+            r#"{"cost":{"total_lines_added":3}}"#,
+            "[palette]\ngreen = \"#0d0e0f\"",
+            "\u{1b}[38;2;13;14;15m+3"
+        )]
+        #[case::bar_empty(
+            "{}",
+            "[palette]\ngreen = \"#0d0e0f\"\ngreen_muted = \"#101112\"",
+            "\u{1b}[1;38;2;13;14;15;48;2;16;17;18m"
+        )]
+        #[case::bar_filled(
+            r#"{"context_window":{"total_input_tokens":50000}}"#,
+            "[palette]\nbase = \"#131415\"",
+            "\u{1b}[1;38;2;19;20;21;48;2;166;209;137m"
+        )]
+        #[case::bar_red(
+            r#"{"context_window":{"total_input_tokens":160000}}"#,
+            "[palette]\nred = \"#161718\"\nred_muted = \"#191a1b\"",
+            "\u{1b}[1;38;2;22;23;24;48;2;25;26;27m"
+        )]
+        fn palette(
+            #[case] json: &str,
+            #[case] text: &str,
+            #[case] expected: &str,
+        ) -> Result<(), TestError> {
+            let output = drawn(json, text)?;
+
+            assert!(output.contains(expected), "{output:?}");
+            Ok(())
+        }
     }
 
     /// Returns visible line `index` of the rendered output.

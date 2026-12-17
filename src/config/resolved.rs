@@ -1,6 +1,6 @@
 use super::{ConfigError, raw_config::RawConfig, settings::Settings, sources::Sources};
 
-use crate::statusline::Workday;
+use crate::statusline::{Appearance, Workday};
 
 use inceptool_stages::read_write_guard::RuleSet;
 
@@ -20,24 +20,28 @@ pub fn project_dirs() -> Option<directories::ProjectDirs> {
     directories::ProjectDirs::from("", "", "inceptool")
 }
 
-/// Returns the working hours configured for a session in `cwd`, from the same
-/// files as [`Config::load`]. A file that fails to load is logged and skipped.
-#[must_use = "returns the configured hours; has no side effects besides logging"]
-pub fn statusline_workday(cwd: Option<&Path>) -> Workday {
+/// Returns the working hours and the appearance configured for the status
+/// line of a session in `cwd`, from the same files as [`Config::load`]. A file
+/// that fails to load is logged and skipped.
+#[must_use = "returns the configuration; has no side effects besides logging"]
+pub fn statusline_config(cwd: Option<&Path>) -> (Workday, Appearance) {
     let dirs = project_dirs();
     let user_dir = dirs.as_ref().map(directories::ProjectDirs::config_dir);
 
-    workday_from(&Sources::discover(user_dir, cwd))
+    statusline_from(&Sources::discover(user_dir, cwd))
 }
 
-fn workday_from(sources: &Sources) -> Workday {
+fn statusline_from(sources: &Sources) -> (Workday, Appearance) {
     let mut settings = Settings::default();
 
     for path in sources.files() {
         settings.merge_file(path);
     }
 
-    settings.workday.unwrap_or_default()
+    (
+        settings.workday.unwrap_or_default(),
+        settings.appearance.resolve(),
+    )
 }
 
 /// Fully loaded configuration: the merged settings and the repository they
@@ -131,7 +135,7 @@ mod tests {
         Failure(String),
     }
 
-    mod workday_from {
+    mod statusline_from {
         use super::*;
 
         const HOURS: &str = "[statusline.workday]\nstart = \"07:00\"\nend = \"15:00\"\n";
@@ -149,7 +153,7 @@ mod tests {
                 fs::write(dir.path().join("inceptool.toml"), content)?;
             }
 
-            let workday = workday_from(&Sources::discover(Some(dir.path()), None));
+            let (workday, _) = statusline_from(&Sources::discover(Some(dir.path()), None));
 
             if workday.written() != expected {
                 return Err(TestError::Failure(workday.written().join("-")));

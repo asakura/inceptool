@@ -2,7 +2,7 @@
 
 use super::raw_config::RawConfig;
 
-use crate::statusline::Workday;
+use crate::statusline::{AppearanceTables, Workday};
 
 use inceptool_stages::read_write_guard::RuleSet;
 
@@ -22,6 +22,8 @@ pub(super) struct Settings {
     pub(super) read_write_guard_rules: RuleSet,
     /// The status line's working hours, from the last layer that sets them.
     pub(super) workday: Option<Workday>,
+    /// The status line's limits and colors, merged key by key.
+    pub(super) appearance: AppearanceTables,
 }
 
 impl Settings {
@@ -62,6 +64,7 @@ impl Settings {
     /// isn't tracked further than this).
     pub(super) fn merge(&mut self, other: Self, path: &Path) {
         self.workday = other.workday.or(self.workday);
+        self.appearance = mem::take(&mut self.appearance).merged(other.appearance);
 
         for (name, enabled) in other.hooks {
             if let Some(&previous) = self.hooks.get(&name)
@@ -159,6 +162,7 @@ mod tests {
                 .collect(),
             read_write_guard_rules: rules.into_iter().collect(),
             workday: None,
+            appearance: AppearanceTables::default(),
         }
     }
 

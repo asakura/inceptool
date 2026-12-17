@@ -98,9 +98,10 @@ impl RawConfig {
 }
 
 impl From<RawConfig> for Settings {
-    fn from(raw: RawConfig) -> Self {
+    fn from(mut raw: RawConfig) -> Self {
         Self {
             workday: raw.statusline.workday(),
+            appearance: raw.statusline.take_appearance(),
             hooks: raw
                 .hooks
                 .into_iter()
@@ -123,7 +124,7 @@ impl From<RawConfig> for Settings {
 impl From<Settings> for RawConfig {
     fn from(settings: Settings) -> Self {
         Self {
-            statusline: settings.workday.into(),
+            statusline: (settings.workday, settings.appearance).into(),
             hooks: settings
                 .hooks
                 .into_iter()
