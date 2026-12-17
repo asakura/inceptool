@@ -12,9 +12,9 @@
 //! ## Edge Cases
 //!
 //! Untracked and binary files add no lines; untracked files are counted on
-//! their own, with a directory holding only untracked files counted once and
-//! ignored files left out. Outside a repository, before the
-//! first commit, or without `git`, there is no answer. The command runs in
+//! their own across the whole repository, each file inside an untracked
+//! directory included and ignored files left out. Outside a repository, before
+//! the first commit, or without `git`, there is no answer. The command runs in
 //! whatever directory the session is in, so the diff and textconv programs a
 //! repository can configure are turned off.
 
@@ -23,13 +23,20 @@ use super::git::Git;
 use inceptool_driver_claude::statusline::Cost;
 
 const UNTRACKED_CALL: &str = "untracked";
-const UNTRACKED_ARGS: [&str; 5] = [
+
+/// Lists every untracked file of the repository: `:/` keeps the listing from
+/// being limited to the current directory.
+const UNTRACKED_ARGS: [&str; 6] = [
     "ls-files",
+    "-z",
     "--others",
     "--exclude-standard",
-    "--directory",
-    "--no-empty-directory",
+    "--",
+    ":/",
 ];
+
+/// What ends each path in a `-z` listing.
+const PATH_END: char = '\0';
 const DIFF_CALL: &str = "diff";
 const DIFF_ARGS: [&str; 5] = [
     "diff",
@@ -90,7 +97,7 @@ impl Changes {
 pub(super) fn untracked(git: &mut Git<'_, '_>) -> Option<u64> {
     let listing = git.call(UNTRACKED_CALL, &UNTRACKED_ARGS)?;
 
-    u64::try_from(listing.lines().count()).ok()
+    u64::try_from(listing.split_terminator(PATH_END).count()).ok()
 }
 
 #[cfg(test)]
@@ -133,7 +140,7 @@ mod tests {
         #[rstest]
         #[case::none(&[], 0)]
         #[case::files(&["a.txt", "b.txt"], 2)]
-        #[case::directory_once(&["new/a.txt", "new/b.txt"], 1)]
+        #[case::directory_files(&["new/a.txt", "new/deep/b.txt"], 2)]
         #[case::ignored(&[".gitignore", "build/out.o"], 1)]
         fn counts_files(#[case] files: &[&str], #[case] expected: u64) -> Result<(), TestError> {
             let dir = tempfile::TempDir::new()?;
@@ -149,6 +156,21 @@ mod tests {
             let count = untracked(&mut Git::new(dir.path(), 0, Cache::default()));
 
             assert_eq!(count, Some(expected));
+            Ok(())
+        }
+
+        #[rstest]
+        fn counts_outside_the_current_directory() -> Result<(), TestError> {
+            let dir = tempfile::TempDir::new()?;
+            let inner = dir.path().join("inner");
+            git(dir.path(), &["init", "--quiet"])?;
+            fs::create_dir_all(&inner)?;
+            fs::write(dir.path().join("outer.txt"), "")?;
+            fs::write(inner.join("inner.txt"), "")?;
+
+            let count = untracked(&mut Git::new(&inner, 0, Cache::default()));
+
+            assert_eq!(count, Some(2));
             Ok(())
         }
     }
