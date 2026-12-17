@@ -37,7 +37,7 @@ const COMPACT_NOW_MARK: char = '\u{2503}';
 /// The cell the label starts on.
 const LABEL_CELL: u16 = 1;
 /// The cell the token count starts on, a space after the mark.
-const SIZE_CELL: u16 = 38;
+const SIZE_CELL: u16 = COMPACT_NOW_CELL.saturating_add(2);
 const TOKENS_PER_K: f64 = 1_000.0;
 
 /// The tokens in context, drawn as a bar.
