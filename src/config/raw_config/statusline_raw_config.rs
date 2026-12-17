@@ -1,10 +1,13 @@
 //! The `[statusline]` table of `inceptool.toml`.
 
-use crate::statusline::{Workday, WorkdayError};
+use crate::statusline::{
+    AppearanceTables, ColorsTable, ContextTable, LimitsTable, PaletteTable, Workday, WorkdayError,
+};
 
 use serde::{Deserialize, Serialize};
 
 use std::borrow::Cow;
+use std::mem;
 
 /// Settings for `inceptool statusline`.
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize, Default)]
@@ -16,6 +19,14 @@ use std::borrow::Cow;
 pub(super) struct StatuslineRawConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) workday: Option<RawWorkday>,
+    #[serde(default, skip_serializing_if = "ContextTable::is_empty")]
+    context: ContextTable,
+    #[serde(default, skip_serializing_if = "LimitsTable::is_empty")]
+    limits: LimitsTable,
+    #[serde(default, skip_serializing_if = "ColorsTable::is_empty")]
+    colors: ColorsTable,
+    #[serde(default, skip_serializing_if = "PaletteTable::is_empty")]
+    palette: PaletteTable,
 }
 
 /// The working hours as written. Both fields are optional and unchecked here,
@@ -33,8 +44,24 @@ pub(super) struct RawWorkday {
 impl StatuslineRawConfig {
     /// Whether the table has nothing to write out.
     #[must_use = "returns whether the table is empty; has no side effects"]
-    pub(super) const fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.workday.is_none()
+            && self.context.is_empty()
+            && self.limits.is_empty()
+            && self.colors.is_empty()
+            && self.palette.is_empty()
+    }
+
+    /// Takes the tables that decide how the status line looks, leaving them
+    /// empty.
+    #[must_use = "returns the tables as written"]
+    pub(super) fn take_appearance(&mut self) -> AppearanceTables {
+        AppearanceTables {
+            context: mem::take(&mut self.context),
+            limits: mem::take(&mut self.limits),
+            colors: mem::take(&mut self.colors),
+            palette: mem::take(&mut self.palette),
+        }
     }
 
     /// The working hours, if the layer sets valid ones.
@@ -54,9 +81,20 @@ impl StatuslineRawConfig {
     }
 }
 
-impl From<Option<Workday>> for StatuslineRawConfig {
-    fn from(workday: Option<Workday>) -> Self {
+impl From<(Option<Workday>, AppearanceTables)> for StatuslineRawConfig {
+    fn from((workday, appearance): (Option<Workday>, AppearanceTables)) -> Self {
+        let AppearanceTables {
+            context,
+            limits,
+            colors,
+            palette,
+        } = appearance;
+
         Self {
+            context,
+            limits,
+            colors,
+            palette,
             workday: workday.map(|workday| {
                 let [start, end] = workday.written();
 
@@ -118,7 +156,10 @@ mod tests {
         #[rstest]
         fn round_trips_through_toml_text() -> Result<(), TestError> {
             let workday = Workday::parse("08:30", "16:00")?;
-            let text = toml::to_string(&StatuslineRawConfig::from(Some(workday)))?;
+            let text = toml::to_string(&StatuslineRawConfig::from((
+                Some(workday),
+                AppearanceTables::default(),
+            )))?;
             let reparsed: StatuslineRawConfig = toml::from_str(&text)?;
 
             if reparsed.is_empty() {

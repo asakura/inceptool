@@ -85,6 +85,9 @@ pub struct ContextWindow {
     /// Input tokens currently in context, including cache reads and writes.
     #[serde(default)]
     pub total_input_tokens: Option<f64>,
+    /// Maximum context window size of the model, in tokens.
+    #[serde(default)]
+    pub context_window_size: Option<u64>,
 }
 
 /// The `cost` object.

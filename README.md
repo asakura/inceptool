@@ -61,7 +61,8 @@ Commands:
   refresh), and
   session id, plus vim mode, agent and worktree on a second line. `--cost` adds
   the session cost and `--model-version` keeps the version in the model name.
-  Colors are Catppuccin Frappé. Enable it in
+  Colors are Catppuccin Frappé by default; they, the limits and the bar's scale
+  are configurable (see [Configuration](#configuration)). Enable it in
   Claude Code's `settings.json`:
 
   ```json
@@ -109,6 +110,44 @@ time and default to 09:00–19:00:
 start = "08:30"
 end = "17:00"
 ```
+
+The status line's limits and colors are configurable too. Every key is
+optional and merged across the layers on its own; the values below are the
+defaults:
+
+```toml
+[statusline.context]
+# Tokens the full bar stands for. Unset means the model's context window.
+# size = 200_000
+compact = 100_000     # shows the `compact` label
+compact_now = 150_000 # shows `COMPACT NOW` and turns the rest of the bar red
+
+[statusline.limits.five_hour]
+show_from = 20 # percent used from which the limit is shown
+
+[statusline.limits.week]
+show_from = 40
+
+[statusline.colors]
+warn = 70     # percent used from which a limit turns yellow
+critical = 90 # and from which it turns red
+
+[statusline.palette]
+blue = "#8caaee"    # model, agent label
+mauve = "#ca9ee6"   # branch, vim mode
+green = "#a6d189"   # context bar, lines added, low usage
+yellow = "#e5c890"  # medium usage, slow git
+red = "#e78284"     # context bar past `compact_now`, lines removed, high usage
+teal = "#81c8be"    # ahead/behind, worktree label
+overlay = "#838ba7" # countdowns, session id, cost, untracked files
+base = "#303446"        # text on the filled part of the bar
+green_muted = "#51596d" # empty part of the bar
+red_muted = "#674b59"   # empty part of the bar once it is red
+```
+
+A value that is out of range is logged and replaced by its default. So are the
+context keys, together, unless `compact < compact_now <= size`, and the two
+color levels unless `warn < critical`.
 
 `read-write-guard`'s guarded-file rules can be extended or overridden the
 same way, via a `[[read-write-guard.rules]]` array: a rule whose `filename`

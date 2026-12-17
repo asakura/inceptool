@@ -5,27 +5,26 @@
 //!
 //! ## Edge Cases
 //!
-//! A rate limit appears only once its window is used enough: five-hour from 20%
-//! (80% left), weekly from 40% (60% left). Its countdown shows and hides with
+//! A rate limit appears only once its window is used enough: by default
+//! five-hour from 20% (80% left), weekly from 40% (60% left). Its countdown shows and hides with
 //! it. Under a day the countdown is exact; from a day on it counts the working
 //! days left. The git summary also shows when it has nothing but its slow mark.
 
+use super::appearance::Appearance;
 use super::branch::{Head, Upstream};
 use super::diff::Changes;
 use super::operation::Operation;
 use super::repo::Repo;
-use super::style::{Color, Joiner, Painted};
+use super::style::{Joiner, Paint, Painted};
 use super::workday::Calendar;
 
 use inceptool_driver_claude::statusline::{
     Agent, Cost, Model, RateLimitWindow, RateLimits, Text, Vim, Worktree,
 };
 
-use std::fmt;
+use std::fmt::{self, Display as _};
 
 const DEFAULT_MODEL: &str = "Claude";
-const FIVE_HOUR_SHOWN_FROM_PCT: f64 = 20.0;
-const WEEK_SHOWN_FROM_PCT: f64 = 40.0;
 const PCT_STEPS: f64 = 10.0;
 const SECS_PER_MINUTE: u64 = 60;
 const SECS_PER_HOUR: u64 = 3_600;
@@ -141,13 +140,23 @@ impl<'a> ModelName<'a> {
 
 impl Limit {
     #[must_use = "returns the segment only once the window is used enough"]
-    pub(super) fn five_hour(limits: RateLimits, now: u64, calendar: &Calendar) -> Option<Self> {
-        Self::new(limits.five_hour?, FIVE_HOUR_SHOWN_FROM_PCT, now, calendar)
+    pub(super) fn five_hour(
+        limits: RateLimits,
+        now: u64,
+        calendar: &Calendar,
+        shown_from: u8,
+    ) -> Option<Self> {
+        Self::new(limits.five_hour?, f64::from(shown_from), now, calendar)
     }
 
     #[must_use = "returns the segment only once the window is used enough"]
-    pub(super) fn week(limits: RateLimits, now: u64, calendar: &Calendar) -> Option<Self> {
-        Self::new(limits.seven_day?, WEEK_SHOWN_FROM_PCT, now, calendar)
+    pub(super) fn week(
+        limits: RateLimits,
+        now: u64,
+        calendar: &Calendar,
+        shown_from: u8,
+    ) -> Option<Self> {
+        Self::new(limits.seven_day?, f64::from(shown_from), now, calendar)
     }
 
     #[must_use = "returns the segment only once the window is used enough"]
@@ -249,67 +258,84 @@ impl<'a> WorktreeName<'a> {
     }
 }
 
-impl fmt::Display for ModelName<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Painted::new(Color::Blue, self.0).fmt(f)
+impl Paint for ModelName<'_> {
+    fn paint(&self, f: &mut fmt::Formatter<'_>, appearance: &Appearance) -> fmt::Result {
+        Painted::new(appearance.palette.blue, self.0).fmt(f)
     }
 }
 
-impl fmt::Display for Limit {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Paint for Limit {
+    fn paint(&self, f: &mut fmt::Formatter<'_>, appearance: &Appearance) -> fmt::Result {
         let Self { pct, resets_in } = *self;
 
-        Painted::new(Color::for_usage(pct), Percent(pct)).fmt(f)?;
+        let color = appearance.levels.color(pct, &appearance.palette);
+        Painted::new(color, Percent(pct)).fmt(f)?;
 
         if let Some(countdown) = resets_in {
             let text = format_args!("\u{21ba} ~{countdown}");
 
-            write!(f, " {}", Painted::new(Color::Overlay, text))?;
+            write!(f, " {}", Painted::new(appearance.palette.overlay, text))?;
         }
 
         Ok(())
     }
 }
 
-impl fmt::Display for SessionCost {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Paint for SessionCost {
+    fn paint(&self, f: &mut fmt::Formatter<'_>, appearance: &Appearance) -> fmt::Result {
         let usd = self.0;
 
         write!(
             f,
             "{}",
-            Painted::new(Color::Overlay, format_args!("${usd:.2}"))
+            Painted::new(appearance.palette.overlay, format_args!("${usd:.2}"))
         )
     }
 }
 
-impl fmt::Display for GitSummary<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Paint for GitSummary<'_> {
+    fn paint(&self, f: &mut fmt::Formatter<'_>, appearance: &Appearance) -> fmt::Result {
         let Changes { added, removed } = self.changes;
         let Upstream { ahead, behind } = self.upstream;
         let mut words = Joiner::words(f);
 
+        words
+            .push(self.branch.map(|branch| {
+                Painted::new(appearance.palette.mauve, Labeled(BRANCH_MARK, branch))
+            }))?;
         words.push(
-            self.branch
-                .map(|branch| Painted::new(Color::Mauve, Labeled(BRANCH_MARK, branch))),
+            (ahead > 0).then(|| Painted::new(appearance.palette.teal, Signed(AHEAD_MARK, ahead))),
         )?;
-        words.push((ahead > 0).then(|| Painted::new(Color::Teal, Signed(AHEAD_MARK, ahead))))?;
-        words.push((behind > 0).then(|| Painted::new(Color::Teal, Signed(BEHIND_MARK, behind))))?;
+        words.push(
+            (behind > 0)
+                .then(|| Painted::new(appearance.palette.teal, Signed(BEHIND_MARK, behind))),
+        )?;
         words.push(
             self.operation
-                .map(|operation| Painted::new(Color::Red, operation)),
+                .map(|operation| Painted::new(appearance.palette.red, operation)),
+        )?;
+        words.push((self.conflicts > 0).then(|| {
+            Painted::new(
+                appearance.palette.red,
+                Signed(CONFLICTS_MARK, self.conflicts),
+            )
+        }))?;
+        words.push(
+            (added > 0).then(|| Painted::new(appearance.palette.green, Signed('+', added))),
         )?;
         words.push(
-            (self.conflicts > 0)
-                .then(|| Painted::new(Color::Red, Signed(CONFLICTS_MARK, self.conflicts))),
+            (removed > 0).then(|| Painted::new(appearance.palette.red, Signed('-', removed))),
         )?;
-        words.push((added > 0).then(|| Painted::new(Color::Green, Signed('+', added))))?;
-        words.push((removed > 0).then(|| Painted::new(Color::Red, Signed('-', removed))))?;
+        words.push((self.untracked > 0).then(|| {
+            Painted::new(
+                appearance.palette.overlay,
+                Signed(UNTRACKED_MARK, self.untracked),
+            )
+        }))?;
         words.push(
-            (self.untracked > 0)
-                .then(|| Painted::new(Color::Overlay, Signed(UNTRACKED_MARK, self.untracked))),
-        )?;
-        words.push(self.slow.then(|| Painted::new(Color::Yellow, SLOW_MARK)))
+            self.slow
+                .then(|| Painted::new(appearance.palette.yellow, SLOW_MARK)),
+        )
     }
 }
 
@@ -325,37 +351,42 @@ impl fmt::Display for Signed {
     }
 }
 
-impl fmt::Display for SessionId<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Painted::new(Color::Overlay, self.0).fmt(f)
+impl Paint for SessionId<'_> {
+    fn paint(&self, f: &mut fmt::Formatter<'_>, appearance: &Appearance) -> fmt::Result {
+        Painted::new(appearance.palette.overlay, self.0).fmt(f)
     }
 }
 
-impl fmt::Display for VimMode<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        Painted::new(Color::Mauve, self.0).fmt(f)
+impl Paint for VimMode<'_> {
+    fn paint(&self, f: &mut fmt::Formatter<'_>, appearance: &Appearance) -> fmt::Result {
+        Painted::new(appearance.palette.mauve, self.0).fmt(f)
     }
 }
 
-impl fmt::Display for AgentName<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}", Painted::new(Color::Blue, "agent:"), self.0)
-    }
-}
-
-impl fmt::Display for WorktreeName<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Paint for AgentName<'_> {
+    fn paint(&self, f: &mut fmt::Formatter<'_>, appearance: &Appearance) -> fmt::Result {
         write!(
             f,
             "{} {}",
-            Painted::new(Color::Teal, "worktree:"),
+            Painted::new(appearance.palette.blue, "agent:"),
+            self.0
+        )
+    }
+}
+
+impl Paint for WorktreeName<'_> {
+    fn paint(&self, f: &mut fmt::Formatter<'_>, appearance: &Appearance) -> fmt::Result {
+        write!(
+            f,
+            "{} {}",
+            Painted::new(appearance.palette.teal, "worktree:"),
             self.name
         )?;
 
         if let Some(branch) = self.branch {
             let branch = format_args!("({branch})");
 
-            write!(f, " {}", Painted::new(Color::Overlay, branch))?;
+            write!(f, " {}", Painted::new(appearance.palette.overlay, branch))?;
         }
 
         Ok(())
