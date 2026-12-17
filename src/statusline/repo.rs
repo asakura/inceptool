@@ -24,7 +24,7 @@
 use super::branch::{Head, Upstream};
 use super::cache::{Cache, CacheFile};
 use super::diff::{self, Changes};
-use super::git::Git;
+use super::git::{self, Git, Runner};
 use super::operation::{self, Operation};
 
 use std::path::Path;
@@ -53,18 +53,32 @@ impl Repo {
     /// file under `cache_root`.
     #[must_use = "returns what git reported"]
     pub(super) fn read(dir: &Path, now: u64, cache_root: Option<&Path>) -> Self {
+        Self::read_with(dir, now, cache_root, git::run)
+    }
+
+    /// [`Self::read`] with `runner` in place of git.
+    #[must_use = "returns what git reported"]
+    fn read_with(dir: &Path, now: u64, cache_root: Option<&Path>, runner: Runner) -> Self {
         let file = cache_root.and_then(|root| CacheFile::new(root, dir));
         let text = file.as_ref().and_then(CacheFile::read);
         let cache = text.as_deref().map_or_else(Cache::default, Cache::parse);
-        let mut git = Git::new(dir, now, cache);
+        let mut git = Git::new(dir, now, cache).with_runner(runner);
 
+        let head = Head::from_git(&mut git);
+        let upstream = Upstream::from_git(&mut git);
+        let operation = Operation::from_git(&mut git);
+        let conflicts = operation::conflicts(&mut git);
+        let changes = Changes::from_git(&mut git);
+        // Listing untracked files can be slow, and a slow call skips the ones
+        // after it, so it goes last.
         let untracked = diff::untracked(&mut git, dir);
+
         let repo = Self {
-            head: Head::from_git(&mut git),
-            upstream: Upstream::from_git(&mut git),
-            operation: Operation::from_git(&mut git),
-            conflicts: operation::conflicts(&mut git),
-            changes: Changes::from_git(&mut git).map(|changes| changes.with_untracked(untracked)),
+            head,
+            upstream,
+            operation,
+            conflicts,
+            changes: changes.map(|changes| changes.with_untracked(untracked)),
             untracked: untracked.map(|untracked| untracked.files),
             slow: git.is_slow(),
         };
@@ -81,11 +95,28 @@ impl Repo {
 mod tests {
     use super::*;
 
-    use crate::statusline::git;
+    use crate::statusline::git::Run;
 
     use rstest::rstest;
 
+    use std::time::Duration;
     use std::{fs, io};
+
+    /// Longer than a call may take before the rest of the refresh is skipped.
+    const SLOW_CALL: Duration = Duration::from_secs(2);
+
+    /// Runs git, reporting the untracked listing as slow and every other call
+    /// as instant.
+    fn stub_slow_listing(dir: &Path, args: &[&str]) -> Run {
+        let run = git::run(dir, args);
+        let elapsed = if args.contains(&"--others") {
+            SLOW_CALL
+        } else {
+            Duration::ZERO
+        };
+
+        Run { elapsed, ..run }
+    }
 
     #[derive(thiserror::Error, Debug)]
     enum TestError {
@@ -109,6 +140,24 @@ mod tests {
             let _repo = Repo::read(dir.path(), 0, Some(root.path()));
 
             assert_eq!(fs::read_dir(root.path())?.count(), 1);
+            Ok(())
+        }
+
+        #[rstest]
+        fn slow_listing_skips_no_other_call() -> Result<(), TestError> {
+            let dir = tempfile::TempDir::new()?;
+            for args in [
+                &["init", "--quiet"][..],
+                &["commit", "--quiet", "--allow-empty", "-m", "initial"],
+            ] {
+                if !git::setup(dir.path(), args)? {
+                    return Err(TestError::Failure(args.join(" ")));
+                }
+            }
+
+            let repo = Repo::read_with(dir.path(), 0, None, stub_slow_listing);
+
+            assert_eq!(repo.changes, Some(Changes::default()));
             Ok(())
         }
 

@@ -81,7 +81,11 @@ pub(super) struct Git<'d, 'c> {
     slow: bool,
     /// Time the calls of this refresh have taken so far.
     spent: Duration,
+    runner: Runner,
 }
+
+/// Runs one git call: the directory and the arguments in, the outcome out.
+pub(super) type Runner = fn(&Path, &[&str]) -> Run;
 
 impl<'d, 'c> Git<'d, 'c> {
     /// Prepares calls in `dir` at Unix time `now`, starting from `cache`.
@@ -94,14 +98,22 @@ impl<'d, 'c> Git<'d, 'c> {
             changed: false,
             slow: false,
             spent: Duration::ZERO,
+            runner: run,
         }
+    }
+
+    /// Replaces git with `runner`, so a test can decide what a call prints and
+    /// how long it takes.
+    #[must_use = "returns the caller using the given runner"]
+    pub(super) fn with_runner(self, runner: Runner) -> Self {
+        Self { runner, ..self }
     }
 
     /// Runs the call `name` with `args`, or returns its cached output while it
     /// is backing off.
     #[must_use = "returns the output of the call"]
     pub(super) fn call(&mut self, name: &'static str, args: &[&str]) -> Option<String> {
-        self.call_with(name, args, run)
+        self.call_with(name, args, self.runner)
     }
 
     /// [`Self::call`] with `runner` in place of git.
