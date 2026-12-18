@@ -55,6 +55,13 @@ use miette::{IntoDiagnostic as _, Result};
 
 use std::io::{self, Read as _, Write as _};
 
+/// Initial capacity for the stdin payload buffer; typical hook payloads fit.
+const STDIN_BUFFER_CAPACITY: usize = 4 * 1024;
+/// Driver name reported in logs for the `claude` subcommand.
+const CLAUDE_DRIVER: &str = "claude";
+/// Driver name reported in logs for the `gemini` subcommand.
+const GEMINI_DRIVER: &str = "gemini";
+
 /// Executes the payload processing pipeline for the selected driver.
 #[tracing::instrument(skip_all, fields(hook = ?kind), err)]
 fn run_with_driver<D>(driver: &D, raw_json: &str, kind: HookKind, registry: &Registry) -> Result<()>
@@ -76,7 +83,7 @@ where
 {
     tracing::info!(driver = driver_name, ?hook_kind, "processing hook");
 
-    let mut raw_json = String::with_capacity(4 * 1024);
+    let mut raw_json = String::with_capacity(STDIN_BUFFER_CAPACITY);
 
     io::stdin()
         .read_to_string(&mut raw_json)
@@ -112,8 +119,8 @@ fn main() -> Result<()> {
     logging::setup_logging(verbose)?;
 
     match action {
-        Action::Claude { hook_kind } => process_hook("claude", &ClaudeDriver, hook_kind),
-        Action::Gemini { hook_kind } => process_hook("gemini", &GeminiDriver, hook_kind),
+        Action::Claude { hook_kind } => process_hook(CLAUDE_DRIVER, &ClaudeDriver, hook_kind),
+        Action::Gemini { hook_kind } => process_hook(GEMINI_DRIVER, &GeminiDriver, hook_kind),
         Action::ShowConfig => show_config(),
         Action::Statusline(options) => statusline::run(options),
     }

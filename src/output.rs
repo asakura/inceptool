@@ -8,6 +8,10 @@ use miette::{IntoDiagnostic as _, Result};
 use std::io::{self, Write as _};
 use std::process;
 
+/// Event name passed to `to_wire`; the drivers derive the real name from the
+/// output variant, so the sentinel is empty.
+const EVENT_NAME_FROM_OUTPUT: &str = "";
+
 /// Translates the computed [`HookOutputEvent`] into JSON and issues side effects.
 #[expect(
     clippy::print_stderr,
@@ -34,7 +38,8 @@ where
 
         let (exit_code, stderr_msg) = output.exit_metadata();
         let stderr_string = stderr_msg.map(str::to_owned);
-        let json_resp = inceptool_protocol::to_wire(driver, "", &output).into_diagnostic()?;
+        let json_resp = inceptool_protocol::to_wire(driver, EVENT_NAME_FROM_OUTPUT, &output)
+            .into_diagnostic()?;
 
         // Print the result to stdout
         io::stdout()
