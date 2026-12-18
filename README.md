@@ -4,118 +4,275 @@
 [![Coverage](https://img.shields.io/endpoint?url=https://asakura.github.io/inceptool/coverage.json)](https://asakura.github.io/inceptool/)
 [![cargo-deny](https://img.shields.io/endpoint?url=https://asakura.github.io/inceptool/cargo-deny.json)](https://asakura.github.io/inceptool/)
 
-So you've got an AI coding agent — Claude Code, Gemini CLI, take your pick —
-wired up with hooks in your repo. `inceptool` sits in the middle of those
-hooks and quietly decides what gets through, what gets rewritten, and what
-gets blocked outright. Think of it as a small, fast proxy that gives you
-programmable guardrails, auto-formatting, linting, and context-trimming for
-your agent, without having to babysit it yourself.
+`inceptool` is a hook processor for AI coding agents ([Claude Code] and
+[Gemini CLI]). The agent runs it on every tool call; it can allow the call,
+rewrite it, block it with an explanation, or add context to the result.
 
-## How it works
+What the built-in stages do:
 
-`inceptool` is invoked as `inceptool <driver> <hook>`. It reads a single JSON
-hook payload from stdin, normalizes it into a protocol-level `Conn`, runs that
-through a pipeline of stages, and writes a JSON response to stdout (or exits
-with a code that tells the agent "nope, not this one").
+- **`read-write-guard`** blocks reads and writes of files an agent should not
+  touch by hand (lockfiles, generated code, build caches, VCS internals, keys)
+  and points it at the right command instead.
+- **`flake-lock-summarization`** replaces a read of `flake.lock` with a
+  per-input summary of what changed against `HEAD`.
+- **`pre-commit-runner`** runs the matching [pre-commit] hooks on a file right
+  after the agent writes it and reports what they changed or complained about.
+- **`rtk`** rewrites shell commands through the external `rtk` binary (in
+  nixpkgs as `rtk`).
 
-A few things shape how it's built:
+It also renders a Claude Code [status line](#status-line).
 
-- **Zero-copy & fast** — it's Rust + Serde end to end, so
-  (de)serialization, routing, and the core logic all happen in memory without
-  unnecessary copying. You shouldn't notice it's there.
-- **Stages as plugins** — each stage is a small struct implementing the
-  `Stage` trait, declaring which hook kind and tool names it cares about. The
-  engine routes each event to the right pipeline bucket and stops at the
-  first stage that actually changes something.
-- **Drivers translate, stages don't have to care** — instead of every stage
-  knowing the quirks of Claude's or Gemini's JSON, a driver layer adapts the
-  raw payload into one normalized protocol. Stage authors only ever deal with
-  that normalized shape.
-- **Real parsers, not regex hacks** — where it matters (guardrails and the
-  like), `inceptool` uses proper parsers rather than shelling out to external
-  binaries or hoping a regex holds up.
+[Claude Code]: https://code.claude.com
+[Gemini CLI]: https://github.com/google-gemini/gemini-cli
+[pre-commit]: https://pre-commit.com
 
-## Usage
+## Contents
 
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Stages](#stages)
+- [Configuration](#configuration)
+- [Status line](#status-line)
+- [Nix and Home Manager](#nix-and-home-manager)
+- [How it works](#how-it-works)
+- [Development](#development)
+- [Workspace layout](#workspace-layout)
+
+## Installation
+
+Download a prebuilt static Linux binary (`x86_64` or `aarch64`) from
+[GitHub Releases](https://github.com/asakura/inceptool/releases), or build from
+crates.io:
+
+```sh
+cargo install inceptool
 ```
-inceptool <command> [args]
-```
 
-Commands:
+On Nix, see [Nix and Home Manager](#nix-and-home-manager).
 
-- `inceptool claude <hook>` / `inceptool gemini <hook>` — process a hook
-  event. `<hook>` is the raw hook event name as configured in your agent's
-  settings (e.g. `PreToolUse` for Claude, `BeforeTool` for Gemini).
-- `inceptool config` — print the fully resolved configuration (built-in
-  defaults merged with any user overrides) as TOML.
-- `inceptool statusline` — render the Claude Code
-  [status line](https://code.claude.com/docs/en/statusline): model, a context
-  bar labelled at 100k (`compact`) and marked with `┃` at 150k (`COMPACT NOW`,
-  red once reached and followed by the token count) tokens, five-hour
-  usage (once 80% or less is left) and weekly usage (once 60% or less is left)
-  with the time until each resets (working days left once that is a day or
-  more, see [Configuration](#configuration)), a git summary (the branch unless it is the
-  default one, commits ahead of and behind its upstream, a rebase or merge under way
-  with its files in conflict, uncommitted lines
-  added (untracked files included) and removed, untracked files; marked `⧗`, and without the untracked lines, while git is too slow to ask on every
-  refresh), and
-  session id, plus vim mode, agent and worktree on a second line. `--cost` adds
-  the session cost and `--model-version` keeps the version in the model name.
-  Colors are Catppuccin Frappé by default; they, the limits and the bar's scale
-  are configurable (see [Configuration](#configuration)). Enable it in
-  Claude Code's `settings.json`:
+Some stages call external tools, and a stage whose tool is missing does
+nothing: `rtk` needs the `rtk` binary, and `pre-commit-runner` runs whatever
+`entry` binaries your `.pre-commit-config.yaml` names.
 
-  ```json
-  {
-    "statusLine": {
-      "type": "command",
-      "command": "inceptool statusline",
-      "refreshInterval": 1
-    }
+## Quick start
+
+Tell your agent to run `inceptool` as a command hook. The last argument is the
+agent's own name for the hook event.
+
+**Claude Code**, in `~/.claude/settings.json` or `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [{ "type": "command", "command": "inceptool claude PreToolUse" }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "",
+        "hooks": [{ "type": "command", "command": "inceptool claude PostToolUse" }]
+      }
+    ]
   }
-  ```
+}
+```
+
+**Gemini CLI** uses the same shape with its own event names, in
+`~/.gemini/settings.json`:
+
+```json
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "",
+        "hooks": [{ "type": "command", "command": "inceptool gemini BeforeTool" }]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "",
+        "hooks": [{ "type": "command", "command": "inceptool gemini AfterTool" }]
+      }
+    ]
+  }
+}
+```
+
+The empty `matcher` sends every tool call to `inceptool`, which ignores the
+ones no stage cares about. A narrower matcher also works, but a stage only
+sees the tools your matcher lets through (`read-write-guard` needs `Read`,
+`Write`, `Edit` and `MultiEdit`).
+
+Then check what is active:
+
+```sh
+inceptool config
+```
+
+### Commands
+
+```
+inceptool [-v...] <command>
+```
+
+| Command | What it does |
+| --- | --- |
+| `inceptool claude <event>` | Process one Claude Code hook event: JSON on stdin, JSON on stdout. |
+| `inceptool gemini <event>` | The same for Gemini CLI. |
+| `inceptool config` | Print the merged configuration as TOML (built-in rules plus your overrides; untouched statusline settings are omitted). |
+| `inceptool statusline [--cost] [--model-version]` | Render the Claude Code [status line](#status-line). |
+
+`-v` raises the verbosity of the log file at `<cache_dir>/inceptool.log`
+(default: errors only; `-v` warn, `-vv` info, `-vvv` debug, `-vvvv` trace;
+`RUST_LOG` overrides the flag). Errors always go to stderr as well, because
+the agent reads them from there.
+
+## Stages
+
+A stage looks at one kind of hook event for a set of tools and either passes
+(the next stage runs) or acts, which ends the pipeline for that event. Stages
+run in the order below. Each one can be turned off, see
+[Hooks](#hooks-turn-stages-on-and-off).
+
+| Stage | Event | Tools | Default | Behavior |
+| --- | --- | --- | --- | --- |
+| `rtk` | before tool | `Bash`, `run_shell_command` | on | Passes the command to `rtk rewrite` and runs the rewritten command instead. |
+| `flake-lock-summarization` | before tool | `Read`, `view_file`, `cat` | on | Blocks a read of `flake.lock` and returns a summary of its inputs and their changes against `HEAD`. |
+| `read-write-guard` | before tool | `Write`, `Edit`, `MultiEdit`, `write_file`, `replace`, `Read`, `view_file`, `cat` | on | Blocks access to files matching a [rule](#read-write-guard-rules). Over 100 patterns ship built in. |
+| `pre-commit-runner` | after tool | `Write`, `Edit`, `MultiEdit`, `write_file`, `replace` | on | Runs the `.pre-commit-config.yaml` hooks that match the edited file and reports the resulting diff and failures. |
+
+Behavior worth knowing:
+
+- **`rtk`** rewrites only when `rtk` prints a different, non-empty command. If
+  `rtk` is missing or fails, the original command runs unchanged.
+- **`flake-lock-summarization`** runs before `read-write-guard`, so it wins for
+  `flake.lock`. If the file can't be summarized (invalid JSON, no `nodes`), the
+  read falls through to `read-write-guard`, which blocks it with a generic
+  message.
+- **`read-write-guard`** replies to a blocked write with the command to use
+  instead (for example `cargo update`) and what that command affects. A
+  blocked read gets a short note suggesting `git diff`.
+- **`pre-commit-runner`** runs each hook's `entry` directly, without the
+  `pre-commit` CLI. A hook with an invalid `files` or `exclude` regex is
+  logged and skipped.
+
+Per-stage detail is in [`crates/stages`](crates/stages/README.md).
 
 ## Configuration
 
-Stages can be switched on or off via an `inceptool.toml` file, using a
-`[hooks.<name>]` table with an `enabled` flag. If a hook isn't mentioned at
-all, it's enabled by default.
+`inceptool` works without a config file. To change anything, create an
+`inceptool.toml`. `inceptool config` prints the merged result: the built-in
+rules and every setting you changed. Statusline settings you left alone are not
+printed, see [Status line settings](#status-line-settings) for their defaults.
 
-Config is loaded in up to three layers and merged together:
+### Where config is read from
 
-1. User-level config from your XDG config dir (e.g.
-   `~/.config/inceptool/inceptool.toml` on Linux), loaded first.
+Built-in defaults come first. Then up to three files are merged over them,
+each overriding the one before:
+
+1. User config: `$XDG_CONFIG_HOME/inceptool/inceptool.toml`
+   (`~/.config/inceptool/inceptool.toml` on Linux).
 2. `inceptool.toml` at the root of the enclosing git repository.
-3. `inceptool.toml` in the current working directory, when that is not the
-   repository root. Later layers override earlier ones on a per-hook basis.
+3. `inceptool.toml` in the current directory, when that isn't the repository
+   root.
 
-The stages you can toggle are: `rtk`, `guardrails`, `read-write-guard`,
-`format`, `lint`, `flake-lock-summarization`, and `pre-commit-runner`.
+A missing file is skipped. A file that can't be read, isn't valid TOML or has
+an unknown key (including a misspelled one) is **ignored as a whole**: the
+error is logged to stderr and the rest of that file, including any valid
+settings in it, does not apply. Check `inceptool config` after editing.
 
-Here's an example that just disables the rtk rewrite stage, leaving
-everything else at its default:
+How layers combine depends on the section: `[hooks]` and `[statusline]` merge
+key by key, and `[[read-write-guard.rules]]` merges by `filename` (see below).
+
+### Hooks: turn stages on and off
 
 ```toml
 [hooks.rtk]
 enabled = false
+
+[hooks.pre-commit-runner]
+enabled = false
 ```
 
-The status line counts the days until a rate limit resets in working days: a
-date counts when at least half of its working hours are still ahead of you and
-before the reset. Weekends count like any other day. The hours are in local
-time and default to 09:00–19:00:
+| Key | Type | Default |
+| --- | --- | --- |
+| `hooks.<stage>.enabled` | bool | `true` |
+
+`<stage>` is one of `rtk`, `flake-lock-summarization`, `read-write-guard`,
+`pre-commit-runner`. **A name that isn't one of these is currently accepted
+and has no effect**, so check spelling against `inceptool config`.
+
+### Read-write guard rules
+
+`[[read-write-guard.rules]]` adds guarded files or replaces a built-in one. A
+rule with the same `filename` string as a built-in replaces it; any other
+`filename` is added.
+
+```toml
+# Replace the built-in Cargo.lock rule.
+[[read-write-guard.rules]]
+filename = "Cargo.lock"
+[read-write-guard.rules.access.deny_all]
+hint = "Run `cargo update`, then review the diff before committing."
+note = "(NOTE: this updates ALL Rust dependencies)"
+
+# Guard a file nothing built-in covers.
+[[read-write-guard.rules]]
+filename = "my-tool.lock"
+[read-write-guard.rules.access.deny_all]
+hint = "Run `my-tool lock` to update it."
+note = "(NOTE: this updates ALL my-tool dependencies)"
+
+# Block reads only, with no hint to write.
+[[read-write-guard.rules]]
+filename = "**/fixtures/huge/**"
+access = "deny_read"
+```
+
+**`filename`** is matched against the path in the tool call, in this order:
+
+1. No `/` and no glob characters: an exact file name in any directory
+   (`Cargo.lock`).
+2. No `/`, with `*`, `?` or `[`: a glob against the file name (`*.pb.go`).
+3. Contains `/`: a glob against the full path. A leading `**/` matches at any
+   depth, as in `.gitignore` (`**/node_modules/**`).
+
+**`access`** says what is blocked:
+
+| Variant | Reads | Writes | Needs |
+| --- | --- | --- | --- |
+| `deny_all` | blocked | blocked | `hint`, `note` |
+| `deny_write` | allowed | blocked | `hint`, `note` |
+| `deny_read` | blocked | allowed | nothing; write as `access = "deny_read"` |
+| `deny_all_with_diff` | blocked | blocked | `hint`, `note`; reserved, behaves like `deny_all` today |
+
+`hint` is the command to suggest when a write is blocked. `note` is a caveat
+about its scope, shown after the hint.
+
+The built-in rules cover lockfiles for the common ecosystems, generated code
+(`*.pb.go`, `*_pb2.py`), build and tool caches (`node_modules`, `.next`,
+`__pycache__`, `.gradle`), VCS internals (`.git`, `.hg`, `.svn`), IDE state,
+private keys, and binary and data files. The full list is in
+[`src/config/base.toml`](src/config/base.toml); `inceptool config` prints it
+after your overrides are applied.
+
+### Status line settings
+
+Everything under `[statusline]` is optional and merges key by key across the
+layers. The values shown are the defaults, except the commented-out `size`
+(unset by default) and the `[statusline.workday]` table, which has its own
+defaults of 09:00 and 19:00.
 
 ```toml
 [statusline.workday]
-start = "08:30"
-end = "17:00"
-```
+# Local-time working hours. Used to count days until a rate limit resets.
+start = "09:00"
+end = "19:00"
 
-The status line's limits and colors are configurable too. Every key is
-optional and merged across the layers on its own; the values below are the
-defaults:
-
-```toml
 [statusline.context]
 # Tokens the full bar stands for. Unset means the model's context window.
 # size = 200_000
@@ -132,128 +289,115 @@ show_from = 40
 warn = 70     # percent used from which a limit turns yellow
 critical = 90 # and from which it turns red
 
-[statusline.palette]
-blue = "#8caaee"    # model, agent label
-mauve = "#ca9ee6"   # branch, vim mode
-green = "#a6d189"   # context bar, lines added, low usage
-yellow = "#e5c890"  # medium usage, slow git
-red = "#e78284"     # context bar past `compact_now`, lines removed, high usage
-teal = "#81c8be"    # ahead/behind, worktree label
-overlay = "#838ba7" # countdowns, session id, cost, untracked files
+[statusline.palette]  # Catppuccin Frappé
+blue = "#8caaee"        # model, agent label
+mauve = "#ca9ee6"       # branch, vim mode
+green = "#a6d189"       # context bar, lines added, low usage
+yellow = "#e5c890"      # medium usage, slow git
+red = "#e78284"         # context bar past `compact_now`, lines removed, high usage
+teal = "#81c8be"        # ahead/behind, worktree label
+overlay = "#838ba7"     # countdowns, session id, cost, untracked files
 base = "#303446"        # text on the filled part of the bar
 green_muted = "#51596d" # empty part of the bar
 red_muted = "#674b59"   # empty part of the bar once it is red
 ```
 
-A value that is out of range is logged and replaced by its default. So are the
-context keys, together, unless `compact < compact_now <= size`, and the two
-color levels unless `warn < critical`.
+A value that is out of range is logged and replaced by its default. That
+applies to the three `context` keys together unless
+`compact < compact_now <= size`, and to the two `colors` levels unless
+`warn < critical`.
 
-`read-write-guard`'s guarded-file rules can be extended or overridden the
-same way, via a `[[read-write-guard.rules]]` array: a rule whose `filename`
-matches a built-in (exactly, as a string — see below) replaces it; any other
-filename is added alongside the built-ins.
+## Status line
 
-```toml
-[[read-write-guard.rules]]
-filename = "Cargo.lock"
-[read-write-guard.rules.access.deny_all]
-hint = "Run `cargo update` to update it, then review the diff before committing."
-note = "(NOTE: overridden by project config)"
+`inceptool statusline` renders Claude Code's
+[status line](https://code.claude.com/docs/en/statusline). Enable it in
+`settings.json`:
 
-[[read-write-guard.rules]]
-filename = "my-tool.lock"
-[read-write-guard.rules.access.deny_all]
-hint = "Run `my-tool lock` to update it."
-note = "(NOTE: this updates ALL my-tool dependencies)"
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "inceptool statusline",
+    "refreshInterval": 1
+  }
+}
 ```
 
-`filename` doesn't have to be an exact name — it supports glob/path patterns
-too, matched in this order:
+First line:
 
-1. **Exact basename** (no `/`, no glob characters), e.g. `Cargo.lock` —
-   matches a file with that exact name in any directory.
-2. **Basename glob** (no `/`, has `*`/`?`/`[`), e.g. `*.pb.go` — matches by
-   basename, e.g. `api/service.pb.go`.
-3. **Full-path glob** (contains `/`), e.g. `**/node_modules/**` — matched
-   against the full path given by the tool call. Use a leading `**/` to
-   match at any depth, gitignore-style.
+- the model name (`--model-version` keeps its version);
+- a context bar, labelled `compact` at 100k tokens and marked `┃` at 150k
+  (`COMPACT NOW`, shown in red together with the token count once reached);
+- five-hour usage, once 20% or more is used, and weekly usage, once 40% or
+  more is used, each with the time until it resets. Once that is a day or
+  more, it is counted in working days (see `[statusline.workday]`): a date
+  counts when at least half of its working hours are still ahead of you and
+  before the reset, and weekends count like any other day;
+- a git summary: the branch (unless it is the default one), commits ahead of
+  and behind the upstream, a rebase or merge under way with its conflicted
+  files, uncommitted lines added and removed (untracked files included), and
+  the number of untracked files;
+- the session id, and with `--cost` the session cost.
 
-```toml
-[[read-write-guard.rules]]
-filename = "*.pb.go"
-[read-write-guard.rules.access.deny_write]
-hint = "Edit the `.proto` file and regenerate with `protoc-gen-go` instead."
-note = "(NOTE: this file is fully regenerated on every protoc run)"
+Second line, when present: vim mode, agent and worktree.
 
-[[read-write-guard.rules]]
-filename = "**/node_modules/**"
-[read-write-guard.rules.access.deny_all]
-hint = "Run `npm install` to manage dependencies — never hand-edit installed packages."
-note = "(NOTE: regenerated entirely by the package manager)"
-```
+When git is too slow to ask on every refresh, the git summary is marked `⧗`
+and leaves out the untracked-file lines.
 
-## Installation
+All thresholds and colors above are configurable, see
+[Status line settings](#status-line-settings).
 
-Easiest path: grab a prebuilt static Linux binary (`x86_64` or `aarch64`) from
-[GitHub Releases](https://github.com/asakura/inceptool/releases). Releases and
-crates.io publishing are handled automatically by
-[release-plz](https://release-plz.dev), driven by conventional commits on
-`main`.
+## Nix and Home Manager
 
-Or build it yourself from crates.io:
-
-```sh
-cargo install inceptool
-```
-
-### NixOS / Home Manager
-
-If you're on Nix, you can consume the flake directly from your own
-`flake.nix`. The package exposes a couple of overrideable knobs for the Rust
-toolchain and crane setup:
+The flake provides the package and two Home Manager modules.
 
 ```nix
-# Inside a downstream flake.nix
-outputs = { nixpkgs, inceptool-flake, ... }: {
-  packages.x86_64-linux.default = inceptool-flake.packages.x86_64-linux.default.override {
-
-    # Use the default rustc/cargo from nixpkgs (skip rust-overlay):
-    rustToolchain = null;
-
-    # OR pin a specific Rust version:
-    # rustToolchain = pkgs.rust-bin.nightly.latest.default;
-
-    # OR bring your own heavily-customized craneLib:
-    # craneLib = myCustomCraneLib;
-  };
-};
+# flake.nix
+{
+  inputs.inceptool.url = "github:asakura/inceptool";
+}
 ```
 
-The flake also exports two Home Manager modules:
+`inputs.inceptool.packages.<system>.default` is the package. It takes two
+arguments you can override:
+
+```nix
+inputs.inceptool.packages.${system}.default.override {
+  # Build with nixpkgs' own rustc/cargo instead of rust-overlay:
+  rustToolchain = null;
+  # Or pin a toolchain:
+  # rustToolchain = pkgs.rust-bin.nightly.latest.default;
+  # Or bring your own crane:
+  # craneLib = myCustomCraneLib;
+}
+```
+
+### Home Manager modules
 
 - `homeModules.default` adds `programs.inceptool`.
-- `homeModules.stylix` imports it and adds the `stylix.targets.inceptool` target,
-  which fills `[statusline.palette]` from the stylix color scheme. It requires
+- `homeModules.stylix` imports it and adds `stylix.targets.inceptool`, which
+  fills `[statusline.palette]` from the stylix color scheme. It requires
   stylix's Home Manager module.
 
 | Option under `programs.inceptool` | Default | Description |
 | --- | --- | --- |
 | `enable` | `false` | Turns on everything below. |
-| `package` | `pkgs.inceptool` | Package to install and run. `null` installs nothing and runs `inceptool` from `PATH`. |
+| `package` | `pkgs.inceptool` | Package to install and run. `null` installs nothing and runs `inceptool` from `PATH`. The package is not in nixpkgs: set it from this flake or an overlay. |
 | `verbosity` | `0` | Log file verbosity, `0` to `4` (`-v` to `-vvvv`). |
-| `settings` | `{ }` | Written to `~/.config/inceptool/inceptool.toml`. Takes any key of that file. |
+| `settings` | `{ }` | Written to `~/.config/inceptool/inceptool.toml`; takes any key of that file. No file is written while empty. |
 | `claudeCode.enable` | `false` | Adds inceptool's hooks to `programs.claude-code.settings`, next to your own. |
 | `claudeCode.events` | `[ "PreToolUse" "PostToolUse" ]` | Hook events sent to inceptool. |
+| `claudeCode.extraCommands` | `{ }` | Commands run after inceptool in the same hook group, by event. Each event must be in `events`. |
+| `claudeCode.order` | default order priority | Order of inceptool's hook groups among the others for the same event, as with `lib.mkOrder`: lower runs first. |
 | `claudeCode.statusLine.enable` | `false` | Sets inceptool as Claude Code's status line. Needs `claudeCode.enable`. |
 | `claudeCode.statusLine.cost` | `false` | Passes `--cost`. |
 | `claudeCode.statusLine.modelVersion` | `false` | Passes `--model-version`. |
-| `claudeCode.statusLine.inputCommand` | `null` | Command piped in front of the status line. |
-| `geminiCli.hooks` | read-only | Hooks to assign to your Gemini CLI settings. |
+| `claudeCode.statusLine.inputCommand` | `null` | Command piped in front of the status line; it must pass Claude Code's JSON through to stdout. |
+| `geminiCli.hooks` | read-only | The `hooks` value for Gemini CLI. Nothing applies it for you: assign it to the settings of the module that manages Gemini CLI. |
 
 ```nix
-# Inside a Home Manager configuration that already imports stylix
-{ pkgs, ... }:
+# In a Home Manager configuration that already imports stylix
+{ pkgs, inputs, ... }:
 {
   imports = [ inputs.inceptool.homeModules.stylix ];
 
@@ -276,79 +420,97 @@ The flake also exports two Home Manager modules:
         end = "17:30";
       };
 
-      # Any color set here wins over the one from stylix.
+      # A color set here wins over the one from stylix.
       statusline.palette.blue = "#ff0000";
     };
   };
 }
 ```
 
+## How it works
+
+`inceptool <driver> <event>` reads one JSON hook payload from stdin, has the
+driver normalize it into a protocol-level `Conn`, runs it through the stages
+registered for that event, and writes the JSON response to stdout. When a
+stage blocks the call, the response is a `block` decision with the reason, and
+the process still exits `0`.
+
+- **Stages are plugins.** Each is a struct implementing the `Stage` trait,
+  declaring the event and tool names it handles. The engine runs them in
+  registration order and stops at the first one that acts.
+- **Drivers translate.** Claude's and Gemini's wire formats are adapted into
+  one normalized protocol, so stages never see provider quirks.
+- **Dispatch follows the command line.** The event name you pass picks the
+  pipeline, not anything inside the payload.
+- **Files are parsed, not pattern-matched.** `flake.lock` and
+  `.pre-commit-config.yaml` are decoded by dedicated parsers.
+
+Each crate's README covers its part, see [Workspace layout](#workspace-layout).
+
 ## Development
 
-This project leans on [Nix flakes](https://nixos.wiki/wiki/Flakes) for a fully
-reproducible dev environment. The Nix shell brings the pinned Rust toolchain
-(from `rust-toolchain.toml`) along with every external tool the `stages` crate
-shells out to (`git`, `pre-commit`, `nixfmt`, `shfmt`, `shellcheck`,
-`cargo-nextest`, `cargo-deny`) — all ready to go.
-
-Jump in with:
+The Nix dev shell provides the pinned Rust toolchain and every external tool
+the stages use (`git`, `pre-commit`, `nixfmt`, `shfmt`, `shellcheck`,
+`cargo-nextest`, `cargo-deny`):
 
 ```sh
 nix develop
 ```
 
-From there, the usual commands all work:
+Without Nix, install the toolchain from `rust-toolchain.toml` with `rustup`.
+Everything works except the stages that depend on Nix-provided tools.
+
+The checks CI and the project expect:
 
 ```sh
-cargo build --workspace
-cargo nextest run    # fast test runner (replacing `cargo test`)
-cargo fmt
-cargo clippy --workspace --all-targets -- -D warnings
-cargo deny check     # supply-chain / license / advisory checks
-cargo llvm-cov nextest --workspace --open  # generate & view HTML coverage report
+cargo fmt --all --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets
+cargo test --workspace --features test-util
+cargo deny check
 ```
 
-No Nix? No problem — install the toolchain pinned in `rust-toolchain.toml` via
-`rustup`, and the same `cargo` commands work, aside from the stages that lean
-on Nix-provided tools.
+`cargo nextest run` is a faster alternative to `cargo test`, and
+`cargo llvm-cov nextest --workspace --open` produces an HTML coverage report.
 
 `nix flake check` is CI's merge gate: it runs `fmt`, `clippy`, the git hooks
-(including the `actionlint` and `zizmor` workflow linters), and builds the SBOM
-and the static musl release binaries. It does not run the tests; CI runs those
-with `cargo test --workspace`. If you need the static musl binaries used for
-release artifacts, you can build them locally with:
+(including the `actionlint` and `zizmor` workflow linters) and builds the SBOM
+and the static musl release binaries. It does not run the tests. To build the
+release binaries locally:
 
 ```sh
 nix build .#inceptool-x86_64-linux-musl
 nix build .#inceptool-aarch64-linux-musl
 ```
 
+Releases and crates.io publishing are automated by
+[release-plz](https://release-plz.dev), driven by conventional commits on
+`main`. All code in this repository is AI-generated, human-directed and
+reviewed.
+
 ## Workspace layout
 
-- [`crates/protocol`](crates/protocol/README.md) (`inceptool-protocol`) — the
-  canonical, zero-copy wire protocol: `Conn`, `HookEvent`, and friends, shared
-  by everything else.
-- [`crates/engine`](crates/engine/README.md) (`inceptool-engine`) — the
-  `Stage` trait and the `Registry` pipeline executor that dispatches hook
-  events to the right stages.
+- [`crates/protocol`](crates/protocol/README.md) (`inceptool-protocol`): the
+  zero-copy wire protocol (`Conn`, `HookEvent` and friends) shared by
+  everything else.
+- [`crates/engine`](crates/engine/README.md) (`inceptool-engine`): the `Stage`
+  trait and the `Registry` that dispatches hook events to stages.
 - [`crates/driver-claude`](crates/driver-claude/README.md)
-  (`inceptool-driver-claude`) — maps Claude Code hook payloads to and from the
+  (`inceptool-driver-claude`): maps Claude Code payloads to and from the
   protocol.
 - [`crates/driver-gemini`](crates/driver-gemini/README.md)
-  (`inceptool-driver-gemini`) — same job, for Gemini CLI.
-- [`crates/parsers`](crates/parsers/README.md) (`inceptool-parsers`) —
-  zero-copy parsers for the external file formats (`flake.lock`,
-  `.pre-commit-config.yaml`, ...) `inceptool-stages` builds policy on top of.
-- [`crates/stages`](crates/stages/README.md) (`inceptool-stages`) — the
-  built-in stages (guardrails, formatting, linting, summarization, and more)
-  that ship with the `inceptool` binary.
-- [`crates/parable`](crates/parable/README.md) (`inceptool-parable`) — a
-  zero-copy, context-aware Bash parser with a taint-tracking rule engine on
-  top, for spotting shell-injection-shaped patterns (e.g. tainted input
-  reaching `eval`). Not yet wired into `inceptool-stages`.
+  (`inceptool-driver-gemini`): the same for Gemini CLI.
+- [`crates/parsers`](crates/parsers/README.md) (`inceptool-parsers`): zero-copy
+  parsers for `flake.lock` and `.pre-commit-config.yaml`.
+- [`crates/stages`](crates/stages/README.md) (`inceptool-stages`): the
+  built-in stages.
+- [`crates/parable`](crates/parable/README.md) (`inceptool-parable`): a
+  zero-copy, context-aware Bash parser with a taint-tracking rule engine, for
+  spotting shell-injection-shaped patterns. Not yet wired into
+  `inceptool-stages`.
+- [`crates/risk-data`](crates/risk-data/README.md) (`inceptool-risk-data`):
+  validates and code-generates the command-risk lookup table `parable`'s build
+  script reads. Build-time only.
 - [`crates/corpus-parser`](crates/corpus-parser/README.md)
-  (`inceptool-corpus-parser`) — parses the `.tests` corpus file format
-  `inceptool-parable`'s `build.rs` reads to generate its test suite; a
-  build-time dependency, not part of the runtime hook-processing pipeline.
-
-All code in this repository is AI-generated; human-directed and reviewed.
+  (`inceptool-corpus-parser`): parses the `.tests` corpus format `parable`'s
+  `build.rs` uses to generate its tests. Build-time only.
