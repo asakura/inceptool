@@ -4,9 +4,20 @@ use super::raw_config::RawConfig;
 
 use crate::statusline::{AppearanceTables, Workday};
 
-use inceptool_stages::read_write_guard::RuleSet;
+use inceptool_stages::{
+    FlakeLockSummarizationStage, PreCommitRunnerStage, ReadWriteGuardStage, RtkStage,
+    read_write_guard::RuleSet,
+};
 
 use std::{borrow::Cow, collections::BTreeMap, mem, path::Path};
+
+/// Every stage name a `[hooks.<name>]` table can configure.
+const KNOWN_HOOKS: [&str; 4] = [
+    RtkStage::NAME,
+    FlakeLockSummarizationStage::NAME,
+    ReadWriteGuardStage::NAME,
+    PreCommitRunnerStage::NAME,
+];
 
 /// The merged content of any number of layers. A value no layer mentions stays
 /// absent, and its accessor supplies the default.
@@ -47,7 +58,36 @@ impl Settings {
             }
         };
 
-        self.merge(Self::from(layer), path);
+        let mut layer = Self::from(layer);
+        for name in layer.retain_known_hooks() {
+            tracing::error!(
+                path = %path.display(),
+                hook = %name,
+                known = ?KNOWN_HOOKS,
+                "unknown [hooks.<name>] table, ignoring it"
+            );
+        }
+
+        self.merge(layer, path);
+    }
+
+    /// Drops every hook entry that names no registered stage, returning the
+    /// dropped names so the caller can report them. Only the offending
+    /// entries go; the rest of the layer still applies.
+    #[must_use = "returns the dropped names so they can be reported"]
+    fn retain_known_hooks(&mut self) -> Vec<Cow<'static, str>> {
+        let unknown: Vec<_> = self
+            .hooks
+            .keys()
+            .filter(|name| !KNOWN_HOOKS.contains(&name.as_ref()))
+            .cloned()
+            .collect();
+
+        for name in &unknown {
+            self.hooks.remove(name);
+        }
+
+        unknown
     }
 
     /// Merges `other` (a more specific, later-loaded layer) on top of
@@ -164,6 +204,33 @@ mod tests {
             read_write_guard_rules: rules.into_iter().collect(),
             workday: None,
             appearance: AppearanceTables::default(),
+        }
+    }
+
+    mod retain_known_hooks {
+        use super::*;
+
+        #[rstest]
+        fn removes_and_reports_unknown_names() {
+            let mut settings = config_with([("rtk", false), ("guardrails", false)], []);
+
+            let removed = settings.retain_known_hooks();
+
+            assert_eq!(removed, ["guardrails"]);
+            assert_eq!(settings.hooks.get("rtk"), Some(&false));
+            assert!(!settings.hooks.contains_key("guardrails"));
+        }
+
+        #[rstest]
+        #[case::rtk("rtk")]
+        #[case::flake_lock("flake-lock-summarization")]
+        #[case::guard("read-write-guard")]
+        #[case::pre_commit("pre-commit-runner")]
+        fn keeps_every_registered_stage(#[case] name: &'static str) {
+            let mut settings = config_with([(name, false)], []);
+
+            assert_eq!(settings.retain_known_hooks(), Vec::<Cow<'_, str>>::new());
+            assert_eq!(settings.hooks.get(name), Some(&false));
         }
     }
 
