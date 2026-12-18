@@ -34,10 +34,17 @@ use serde_json::value::RawValue;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClaudeDriver;
 
+/// Name reported by [`ClaudeDriver::name`].
+const CLAUDE_DRIVER_NAME: &str = "claude";
+
 impl Driver for ClaudeDriver {
     type Error = ClaudeDriverError;
     type InputWire<'a> = &'a RawValue;
     type OutputWire<'a> = ClaudeOutputWire<'a>;
+
+    fn name(&self) -> &'static str {
+        CLAUDE_DRIVER_NAME
+    }
 
     fn map_input<'a>(&self, wire: Self::InputWire<'a>) -> Result<Conn<'a>, Self::Error> {
         let raw_json = wire.get();
@@ -726,5 +733,14 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    mod name {
+        use super::*;
+
+        #[rstest]
+        fn reports_claude() {
+            assert_eq!(ClaudeDriver.name(), "claude");
+        }
     }
 }
