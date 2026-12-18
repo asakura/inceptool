@@ -195,7 +195,7 @@ impl FlakeLockSummarizationStage {
 
 impl fmt::Display for Summary<'_> {
     /// Renders the header line (`flake.lock read blocked — use this summary
-    /// instead (N inputs[, M changed vs HEAD]):`) followed by one line per
+    /// instead (N input(s)[, M changed vs HEAD]):`) followed by one line per
     /// entry, formatted via [`write_entry`].
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let total = self.0.len();
@@ -206,10 +206,12 @@ impl fmt::Display for Summary<'_> {
             "flake.lock read blocked \u{2014} use this summary instead ("
         )?;
 
+        let noun = if total == 1 { "input" } else { "inputs" };
+
         if changed_count > 0 {
-            write!(f, "{total} inputs, {changed_count} changed vs HEAD):")?;
+            write!(f, "{total} {noun}, {changed_count} changed vs HEAD):")?;
         } else {
-            write!(f, "{total} inputs):")?;
+            write!(f, "{total} {noun}):")?;
         }
 
         for entry in self.0 {
@@ -387,7 +389,7 @@ mod tests {
                 .ok_or_else(|| TestError::Failure("missing reason".into()))?;
 
             assert!(reason.starts_with(
-                "flake.lock read blocked \u{2014} use this summary instead (1 inputs):"
+                "flake.lock read blocked \u{2014} use this summary instead (1 input):"
             ));
             assert!(reason.contains("nixpkgs: NixOS/nixpkgs@abc1234"));
 
@@ -460,7 +462,7 @@ mod tests {
                 .ok_or_else(|| TestError::Failure("missing reason".into()))?;
 
             assert!(reason.starts_with(
-                "flake.lock read blocked \u{2014} use this summary instead (1 inputs, 1 changed vs HEAD):"
+                "flake.lock read blocked \u{2014} use this summary instead (1 input, 1 changed vs HEAD):"
             ));
             assert!(reason.contains("nixpkgs: NixOS/nixpkgs@1111111 -> 2222222"));
 
@@ -498,7 +500,7 @@ mod tests {
 
             assert_eq!(
                 Summary(&entries).to_string(),
-                "flake.lock read blocked \u{2014} use this summary instead (1 inputs):\n  nixpkgs: NixOS/nixpkgs@abc1234"
+                "flake.lock read blocked \u{2014} use this summary instead (1 input):\n  nixpkgs: NixOS/nixpkgs@abc1234"
             );
         }
 
@@ -514,7 +516,7 @@ mod tests {
 
             assert_eq!(
                 Summary(&entries).to_string(),
-                "flake.lock read blocked \u{2014} use this summary instead (1 inputs, 1 changed vs HEAD):\n  nixpkgs: NixOS/nixpkgs@1111111 -> 2222222"
+                "flake.lock read blocked \u{2014} use this summary instead (1 input, 1 changed vs HEAD):\n  nixpkgs: NixOS/nixpkgs@1111111 -> 2222222"
             );
         }
     }
