@@ -34,7 +34,7 @@
 //! - **[`logging`]**: Initializes the `tracing` subscriber.
 //! - **[`registry`]**: Builds the stage [`inceptool_engine::Registry`] from configuration.
 //! - **`mock_stage`** (feature `test-util`): Test-only stages for the integration tests.
-//! - **[`output`]**: Formats the engine's output and writes it to stdout.
+//! - **[`output`]**: Renders the engine's output, writes it to stdout, and yields the exit code.
 //! - **[`statusline`]**: Renders the Claude Code status line.
 
 mod cli;
@@ -57,13 +57,19 @@ use inceptool_protocol::{Driver, HookKind};
 use miette::{IntoDiagnostic as _, Result};
 
 use std::io::{self, Read as _, Write as _};
+use std::process::ExitCode;
 
 /// Initial capacity for the stdin payload buffer; typical hook payloads fit.
 const STDIN_BUFFER_CAPACITY: usize = 4 * 1024;
 
 /// Executes the payload processing pipeline for the selected driver.
 #[tracing::instrument(skip_all, fields(hook = ?kind), err)]
-fn run_with_driver<D>(driver: &D, raw_json: &str, kind: HookKind, registry: &Registry) -> Result<()>
+fn run_with_driver<D>(
+    driver: &D,
+    raw_json: &str,
+    kind: HookKind,
+    registry: &Registry,
+) -> Result<ExitCode>
 where
     D: Driver,
 {
@@ -76,7 +82,7 @@ where
 /// Reads the stdin JSON payload, builds the registry from `inceptool.toml`,
 /// and dispatches it through `run_with_driver` for `driver`/`hook_kind`.
 /// Shared by the `claude` and `gemini` subcommands.
-fn process_hook<D>(driver: &D, hook_kind: HookKind) -> Result<()>
+fn process_hook<D>(driver: &D, hook_kind: HookKind) -> Result<ExitCode>
 where
     D: Driver,
 {
@@ -91,7 +97,7 @@ where
     let trimmed_json = raw_json.trim();
 
     if trimmed_json.is_empty() {
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     let config = Config::load().into_diagnostic()?;
@@ -112,7 +118,7 @@ fn show_config() -> Result<()> {
     io::stdout().flush().into_diagnostic()
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
     let (verbose, action) = Cli::parse_and_validate()?;
 
     logging::setup_logging(verbose)?;
@@ -120,7 +126,7 @@ fn main() -> Result<()> {
     match action {
         Action::Claude { hook_kind } => process_hook(&ClaudeDriver, hook_kind),
         Action::Gemini { hook_kind } => process_hook(&GeminiDriver, hook_kind),
-        Action::ShowConfig => show_config(),
-        Action::Statusline(options) => statusline::run(options),
+        Action::ShowConfig => show_config().map(|()| ExitCode::SUCCESS),
+        Action::Statusline(options) => statusline::run(options).map(|()| ExitCode::SUCCESS),
     }
 }
