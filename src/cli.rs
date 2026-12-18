@@ -144,71 +144,87 @@ mod tests {
     enum TestError {
         #[error(transparent)]
         Clap(#[from] clap::Error),
+        #[error("Test failure: {0}")]
+        Failure(String),
     }
 
-    #[rstest]
-    #[case::claude("claude", "PreToolUse", Command::Claude { hook: "PreToolUse".to_owned() })]
-    #[case::gemini("gemini", "BeforeTool", Command::Gemini { hook: "BeforeTool".to_owned() })]
-    fn parse_valid(
-        #[case] command_arg: &str,
-        #[case] hook_arg: &str,
-        #[case] expected: Command,
-    ) -> Result<(), TestError> {
-        let cli = Cli::try_parse_from(["inceptool", command_arg, hook_arg])?;
-        assert_eq!(cli.command, expected);
-        Ok(())
-    }
+    mod parse {
+        use super::*;
 
-    #[rstest]
-    fn parse_config() -> Result<(), TestError> {
-        let cli = Cli::try_parse_from(["inceptool", "config"])?;
-        assert_matches!(cli.command, Command::Config);
-        Ok(())
-    }
+        mod claude_gemini {
+            use super::*;
 
-    #[rstest]
-    #[case::defaults(&[], false, false)]
-    #[case::cost(&["--cost"], true, false)]
-    #[case::model_version(&["--model-version"], false, true)]
-    fn parse_statusline(
-        #[case] flags: &[&str],
-        #[case] cost: bool,
-        #[case] model_version: bool,
-    ) -> Result<(), TestError> {
-        let args = ["inceptool", "statusline"].iter().chain(flags);
-        let parsed = Cli::try_parse_from(args)?;
-
-        assert_eq!(
-            parsed.command,
-            Command::Statusline {
-                cost,
-                model_version
+            #[rstest]
+            #[case::claude("claude", "PreToolUse", Command::Claude { hook: "PreToolUse".to_owned() })]
+            #[case::gemini("gemini", "BeforeTool", Command::Gemini { hook: "BeforeTool".to_owned() })]
+            fn parses_valid_hook(
+                #[case] command_arg: &str,
+                #[case] hook_arg: &str,
+                #[case] expected: Command,
+            ) -> Result<(), TestError> {
+                let cli = Cli::try_parse_from(["inceptool", command_arg, hook_arg])?;
+                assert_eq!(cli.command, expected);
+                Ok(())
             }
-        );
-        Ok(())
-    }
+        }
 
-    #[rstest]
-    fn parse_missing_subcommand() {
-        assert_matches!(
-            Cli::try_parse_from(["inceptool"]),
-            Err(err) if err.kind() == error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-        );
-    }
+        mod config {
+            use super::*;
 
-    #[rstest]
-    fn parse_unknown_subcommand() {
-        assert_matches!(
-            Cli::try_parse_from(["inceptool", "nushell", "PreToolUse"]),
-            Err(err) if err.kind() == error::ErrorKind::InvalidSubcommand
-        );
-    }
+            #[rstest]
+            fn parses_the_config_command() -> Result<(), TestError> {
+                let cli = Cli::try_parse_from(["inceptool", "config"])?;
+                assert_matches!(cli.command, Command::Config);
+                Ok(())
+            }
+        }
 
-    #[rstest]
-    fn parse_missing_hook() {
-        assert_matches!(
-            Cli::try_parse_from(["inceptool", "claude"]),
-            Err(err) if err.kind() == error::ErrorKind::MissingRequiredArgument
-        );
+        mod statusline {
+            use super::*;
+
+            #[rstest]
+            #[case::defaults(&[], false, false)]
+            #[case::cost(&["--cost"], true, false)]
+            #[case::model_version(&["--model-version"], false, true)]
+            fn parses_flags(
+                #[case] flags: &[&str],
+                #[case] cost: bool,
+                #[case] model_version: bool,
+            ) -> Result<(), TestError> {
+                let args = ["inceptool", "statusline"].iter().chain(flags);
+                let parsed = Cli::try_parse_from(args)?;
+
+                assert_eq!(
+                    parsed.command,
+                    Command::Statusline {
+                        cost,
+                        model_version
+                    }
+                );
+                Ok(())
+            }
+        }
+
+        mod errors {
+            use super::*;
+
+            #[rstest]
+            #[case::missing_subcommand(&["inceptool"], error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand)]
+            #[case::unknown_subcommand(&["inceptool", "nushell", "PreToolUse"], error::ErrorKind::InvalidSubcommand)]
+            #[case::missing_hook(&["inceptool", "claude"], error::ErrorKind::MissingRequiredArgument)]
+            fn rejects_with_the_expected_kind(
+                #[case] args: &[&str],
+                #[case] expected: error::ErrorKind,
+            ) -> Result<(), TestError> {
+                match Cli::try_parse_from(args) {
+                    Err(err) if err.kind() == expected => Ok(()),
+                    Err(err) => Err(TestError::Failure(format!(
+                        "expected {expected:?}, got {:?}",
+                        err.kind()
+                    ))),
+                    Ok(_) => Err(TestError::Failure("expected a parse error".to_owned())),
+                }
+            }
+        }
     }
 }
