@@ -109,9 +109,10 @@ where
 }
 
 /// Prints the fully resolved configuration (built-in defaults merged with
-/// user overrides) as TOML, for `inceptool config`.
+/// user overrides) as TOML, for `inceptool config`. A config file that
+/// fails to load is an error here, where hooks skip it.
 fn show_config() -> Result<()> {
-    let config = Config::load().into_diagnostic()?;
+    let config = Config::load_strict().into_diagnostic()?;
     let toml_text = config.to_toml().into_diagnostic()?;
 
     io::stdout()

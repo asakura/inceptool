@@ -62,6 +62,28 @@ impl Config {
     /// Returns [`ConfigError::EmbeddedConfig`] if the embedded base config
     /// fails to parse. A user file that fails to load is logged and skipped.
     pub fn load() -> Result<Self, ConfigError> {
+        Self::load_with(|settings, path| {
+            settings.merge_file(path);
+            Ok(())
+        })
+    }
+
+    /// Like [`Config::load`], but a user file that fails to load is an error
+    /// rather than skipped, so `inceptool config` can't show a configuration
+    /// that quietly left a broken file out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::EmbeddedConfig`] if the embedded base config
+    /// fails to parse, or the read/parse error of the first broken user file.
+    pub fn load_strict() -> Result<Self, ConfigError> {
+        Self::load_with(Settings::try_merge_file)
+    }
+
+    fn load_with<F>(merge: F) -> Result<Self, ConfigError>
+    where
+        F: Fn(&mut Settings, &Path) -> Result<(), ConfigError>,
+    {
         let mut settings = Settings::from(RawConfig::parse_base_config()?);
 
         let dirs = project_dirs();
@@ -72,7 +94,7 @@ impl Config {
         );
 
         for path in sources.files() {
-            settings.merge_file(path);
+            merge(&mut settings, path)?;
         }
 
         Ok(Self {
