@@ -81,7 +81,7 @@ impl Config {
         })
     }
 
-    /// Whether the named stage (e.g. `"guardrails"`) should be registered.
+    /// Whether the named stage (e.g. `"rtk"`) should be registered.
     #[must_use = "returns whether the hook is enabled; has no side effects"]
     pub fn is_hook_enabled(&self, name: &str) -> bool {
         self.settings.is_hook_enabled(name)

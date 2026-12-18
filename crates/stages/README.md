@@ -43,8 +43,8 @@ determined (not a git repository, file untracked, etc.), the summary is
 produced without the "changed vs HEAD" diff.
 
 This stage only fires if Claude Code's `PreToolUse` hook matcher covers
-`Read`/`view_file`/`cat` (the default `inceptool` config only wires `Bash`) —
-see the project's `~/.claude/settings.json`.
+`Read`/`view_file`/`cat`. The Home Manager module's empty matcher covers
+every tool; a hand-written hook entry needs a matching `matcher`.
 
 ### `ReadWriteGuardStage` (`read-write-guard`)
 
@@ -83,8 +83,8 @@ the fallback for everything else (and for `flake.lock` when
 `FlakeLockSummarizationStage` is a no-op).
 
 The read-deny path only fires if Claude Code's `PreToolUse` hook matcher
-covers `Read`/`view_file`/`cat` (the default `inceptool` config only wires
-`Bash`) — see the project's `~/.claude/settings.json`.
+covers `Read`/`view_file`/`cat`. The Home Manager module's empty matcher
+covers every tool; a hand-written hook entry needs a matching `matcher`.
 
 ### `PreCommitRunnerStage` (`pre-commit-runner`)
 
