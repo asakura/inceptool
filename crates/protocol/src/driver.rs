@@ -23,6 +23,10 @@ pub trait Driver {
     /// The wire format representing the outgoing data for this driver.
     type OutputWire<'a>: serde::Serialize;
 
+    /// Stable, lowercase name of this driver (e.g. `"claude"`), used in logs
+    /// and diagnostics.
+    fn name(&self) -> &'static str;
+
     /// Maps the parsed backend-specific input format into a standardized `Conn` object.
     ///
     /// # Errors
@@ -156,6 +160,10 @@ mod tests {
         type Error = MockError;
         type InputWire<'a> = MockInput<'a>;
         type OutputWire<'a> = MockOutput;
+
+        fn name(&self) -> &'static str {
+            "mock"
+        }
 
         fn map_input<'a>(&self, _wire: Self::InputWire<'a>) -> Result<Conn<'a>, Self::Error> {
             Ok(Conn {

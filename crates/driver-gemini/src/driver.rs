@@ -12,10 +12,17 @@ use serde_json::value::RawValue;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GeminiDriver;
 
+/// Name reported by [`GeminiDriver::name`].
+const GEMINI_DRIVER_NAME: &str = "gemini";
+
 impl Driver for GeminiDriver {
     type Error = GeminiDriverError;
     type InputWire<'a> = &'a RawValue;
     type OutputWire<'a> = GeminiOutputWire<'a>;
+
+    fn name(&self) -> &'static str {
+        GEMINI_DRIVER_NAME
+    }
 
     fn map_input<'a>(&self, wire: Self::InputWire<'a>) -> Result<Conn<'a>, Self::Error> {
         let raw_json = wire.get();
@@ -241,5 +248,14 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    mod name {
+        use super::*;
+
+        #[rstest]
+        fn reports_gemini() {
+            assert_eq!(GeminiDriver.name(), "gemini");
+        }
     }
 }

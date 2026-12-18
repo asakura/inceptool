@@ -57,10 +57,6 @@ use std::io::{self, Read as _, Write as _};
 
 /// Initial capacity for the stdin payload buffer; typical hook payloads fit.
 const STDIN_BUFFER_CAPACITY: usize = 4 * 1024;
-/// Driver name reported in logs for the `claude` subcommand.
-const CLAUDE_DRIVER: &str = "claude";
-/// Driver name reported in logs for the `gemini` subcommand.
-const GEMINI_DRIVER: &str = "gemini";
 
 /// Executes the payload processing pipeline for the selected driver.
 #[tracing::instrument(skip_all, fields(hook = ?kind), err)]
@@ -77,11 +73,11 @@ where
 /// Reads the stdin JSON payload, builds the registry from `inceptool.toml`,
 /// and dispatches it through `run_with_driver` for `driver`/`hook_kind`.
 /// Shared by the `claude` and `gemini` subcommands.
-fn process_hook<D>(driver_name: &'static str, driver: &D, hook_kind: HookKind) -> Result<()>
+fn process_hook<D>(driver: &D, hook_kind: HookKind) -> Result<()>
 where
     D: Driver,
 {
-    tracing::info!(driver = driver_name, ?hook_kind, "processing hook");
+    tracing::info!(driver = driver.name(), ?hook_kind, "processing hook");
 
     let mut raw_json = String::with_capacity(STDIN_BUFFER_CAPACITY);
 
@@ -119,8 +115,8 @@ fn main() -> Result<()> {
     logging::setup_logging(verbose)?;
 
     match action {
-        Action::Claude { hook_kind } => process_hook(CLAUDE_DRIVER, &ClaudeDriver, hook_kind),
-        Action::Gemini { hook_kind } => process_hook(GEMINI_DRIVER, &GeminiDriver, hook_kind),
+        Action::Claude { hook_kind } => process_hook(&ClaudeDriver, hook_kind),
+        Action::Gemini { hook_kind } => process_hook(&GeminiDriver, hook_kind),
         Action::ShowConfig => show_config(),
         Action::Statusline(options) => statusline::run(options),
     }
