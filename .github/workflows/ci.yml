@@ -52,8 +52,8 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
 
-      - name: cargo test --workspace --no-fail-fast
-        run: nix develop -c cargo test --workspace --no-fail-fast
+      - name: cargo test --workspace --no-fail-fast --features test-util
+        run: nix develop -c cargo test --workspace --no-fail-fast --features test-util
 
       - name: cargo deny --workspace check
         run: nix develop -c cargo deny --workspace check
