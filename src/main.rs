@@ -92,7 +92,7 @@ where
     }
 
     let config = Config::load().into_diagnostic()?;
-    let registry = registry::build_registry(&config);
+    let registry = registry::build_registry(config);
 
     run_with_driver(driver, trimmed_json, hook_kind, &registry)
 }

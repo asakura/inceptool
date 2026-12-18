@@ -124,6 +124,7 @@ impl Settings {
     }
 
     /// The merged guarded-file rules.
+    #[cfg(test)]
     #[must_use = "returns the rule set; has no side effects"]
     pub(super) const fn read_write_guard_rules(&self) -> &RuleSet {
         &self.read_write_guard_rules
