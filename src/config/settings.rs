@@ -1,6 +1,6 @@
 //! What `inceptool.toml` layers say, merged in order.
 
-use super::raw_config::RawConfig;
+use super::{ConfigError, raw_config::RawConfig};
 
 use crate::statusline::{AppearanceTables, Workday};
 
@@ -45,17 +45,25 @@ impl Settings {
     /// a hook on every tool call, so a malformed *user* config degrades to
     /// "no override from this layer" instead of failing every invocation.
     pub(super) fn merge_file(&mut self, path: &Path) {
-        let layer = match RawConfig::load_layer(path) {
-            Ok(Some(raw)) => raw,
-            Ok(None) => return,
-            Err(error) => {
-                tracing::error!(
-                    path = %path.display(),
-                    %error,
-                    "failed to load inceptool.toml layer, ignoring it"
-                );
-                return;
-            }
+        if let Err(error) = self.try_merge_file(path) {
+            tracing::error!(
+                path = %path.display(),
+                %error,
+                "failed to load inceptool.toml layer, ignoring it"
+            );
+        }
+    }
+
+    /// Like [`Settings::merge_file`], but hands the failure back instead of
+    /// logging it, leaving `self` untouched. For callers that must not carry
+    /// on with a half-applied configuration, such as `inceptool config`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`ConfigError`] from reading or parsing the file at `path`.
+    pub(super) fn try_merge_file(&mut self, path: &Path) -> Result<(), ConfigError> {
+        let Some(layer) = RawConfig::load_layer(path)? else {
+            return Ok(());
         };
 
         let mut layer = Self::from(layer);
@@ -69,6 +77,8 @@ impl Settings {
         }
 
         self.merge(layer, path);
+
+        Ok(())
     }
 
     /// Drops every hook entry that names no registered stage, returning the
@@ -186,6 +196,8 @@ mod tests {
     enum TestError {
         #[error(transparent)]
         Io(#[from] io::Error),
+        #[error(transparent)]
+        Config(#[from] ConfigError),
         #[error("Test failure: {0}")]
         Failure(String),
     }
@@ -383,6 +395,41 @@ mod tests {
                 .map_err(|error| TestError::Failure(error.to_string()))?;
 
             assert_eq!(merged([EARLIER, Some(later)]), Some(later));
+            Ok(())
+        }
+    }
+
+    mod try_merge_file {
+        use super::*;
+
+        use core::assert_matches;
+
+        #[rstest]
+        #[case::bad_toml("not valid toml {{")]
+        #[case::unknown_key("[hooks.rtk]\nenabld = false\n")]
+        fn broken_layer_is_an_error_and_changes_nothing(
+            #[case] content: &str,
+        ) -> Result<(), TestError> {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("inceptool.toml");
+            fs::write(&path, content)?;
+            let mut settings = Settings::default();
+
+            assert_matches!(
+                settings.try_merge_file(&path),
+                Err(ConfigError::Parse { .. })
+            );
+            assert!(settings.hooks.is_empty());
+
+            Ok(())
+        }
+
+        #[rstest]
+        fn missing_layer_is_not_an_error() -> Result<(), TestError> {
+            let dir = tempfile::tempdir()?;
+
+            Settings::default().try_merge_file(&dir.path().join("missing.toml"))?;
+
             Ok(())
         }
     }

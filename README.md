@@ -183,7 +183,9 @@ each overriding the one before:
 A missing file is skipped. A file that can't be read, isn't valid TOML or has
 an unknown key (including a misspelled one) is **ignored as a whole**: the
 error is logged to stderr and the rest of that file, including any valid
-settings in it, does not apply. Check `inceptool config` after editing.
+settings in it, does not apply. Hooks stay fail-open so a typo can't break every tool call;
+`inceptool config` instead exits non-zero and names the broken file, so run it
+after editing.
 
 How layers combine depends on the section: `[hooks]` and `[statusline]` merge
 key by key, and `[[read-write-guard.rules]]` merges by `filename` (see below).
