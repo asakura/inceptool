@@ -203,8 +203,8 @@ enabled = false
 | `hooks.<stage>.enabled` | bool | `true` |
 
 `<stage>` is one of `rtk`, `flake-lock-summarization`, `read-write-guard`,
-`pre-commit-runner`. **A name that isn't one of these is currently accepted
-and has no effect**, so check spelling against `inceptool config`.
+`pre-commit-runner`. Any other name is logged as an error on stderr and
+ignored; the rest of the file still applies.
 
 ### Read-write guard rules
 
