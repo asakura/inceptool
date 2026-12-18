@@ -310,6 +310,11 @@ let
       };
     };
 
+    stylix-disabled = {
+      module.programs.inceptool.settings.statusline.colors.warn = 60;
+      expected.statusline.colors.warn = 60;
+    };
+
     target-disabled = {
       module = {
         stylix = {
