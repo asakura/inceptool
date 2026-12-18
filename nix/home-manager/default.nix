@@ -23,20 +23,27 @@ let
       ++ args
     );
 
+  # One hook group per event: inceptool's command, then `extra.${event}`.
   hooksFor =
-    driver: events:
+    driver: events: extra:
     lib.genAttrs events (event: [
       {
         matcher = "";
-        hooks = [
-          {
-            type = "command";
-            command = command [
-              driver
-              event
-            ];
-          }
-        ];
+        hooks =
+          map
+            (command: {
+              type = "command";
+              inherit command;
+            })
+            (
+              [
+                (command [
+                  driver
+                  event
+                ])
+              ]
+              ++ extra.${event} or [ ]
+            );
       }
     ]);
 in
@@ -94,6 +101,30 @@ in
         '';
       };
 
+      extraCommands = lib.mkOption {
+        type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+        default = { };
+        example = {
+          Notification = [ "notify-send 'Claude Code'" ];
+        };
+        description = ''
+          Commands run after inceptool in the same hook group, by event. Each
+          event must be listed in {option}`events`.
+        '';
+      };
+
+      order = lib.mkOption {
+        type = lib.types.int;
+        default = lib.modules.defaultOrderPriority;
+        defaultText = lib.literalExpression "lib.modules.defaultOrderPriority";
+        example = lib.literalExpression "lib.mkBefore 0";
+        description = ''
+          Order of inceptool's hook groups among the others defined for the
+          same event, as with {function}`lib.mkOrder`: lower runs first. Use
+          500 to run before groups defined with the default order.
+        '';
+      };
+
       statusLine = {
         enable = lib.mkEnableOption "inceptool as Claude Code's status line";
 
@@ -129,7 +160,7 @@ in
       programs.inceptool.geminiCli.hooks = hooksFor "gemini" [
         "BeforeTool"
         "AfterTool"
-      ];
+      ] { };
     }
 
     (lib.mkIf cfg.enable {
@@ -141,7 +172,18 @@ in
     })
 
     (lib.mkIf (cfg.enable && claudeCode.enable && claudeCode.events != [ ]) {
-      programs.claude-code.settings.hooks = hooksFor "claude" claudeCode.events;
+      assertions = [
+        {
+          assertion = lib.all (event: lib.elem event claudeCode.events) (
+            lib.attrNames claudeCode.extraCommands
+          );
+          message = "programs.inceptool.claudeCode.extraCommands has events missing from programs.inceptool.claudeCode.events";
+        }
+      ];
+
+      programs.claude-code.settings.hooks = lib.mapAttrs (_: lib.mkOrder claudeCode.order) (
+        hooksFor "claude" claudeCode.events claudeCode.extraCommands
+      );
     })
 
     (lib.mkIf (cfg.enable && claudeCode.enable && claudeCode.statusLine.enable) {

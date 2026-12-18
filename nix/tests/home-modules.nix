@@ -56,6 +56,10 @@ let
           inherit (json) type;
           default = { };
         };
+        assertions = lib.mkOption {
+          type = lib.types.listOf lib.types.unspecified;
+          default = [ ];
+        };
         lib = lib.mkOption { type = lib.types.attrsOf lib.types.attrs; };
         stylix.enable = lib.mkEnableOption "stylix";
       };
@@ -176,6 +180,64 @@ let
       == lib.sort (a: b: builtins.toJSON a < builtins.toJSON b) [
         (hook "mine")
         (hook "${exe} claude PreToolUse")
+      ];
+
+    "extra commands share the hook group" =
+      claude {
+        claudeCode = {
+          enable = true;
+          events = [ "Notification" ];
+          extraCommands.Notification = [ "notify" ];
+        };
+      } == {
+        hooks.Notification = [
+          {
+            matcher = "";
+            hooks = [
+              {
+                type = "command";
+                command = "${exe} claude Notification";
+              }
+              {
+                type = "command";
+                command = "notify";
+              }
+            ];
+          }
+        ];
+      };
+
+    "extra commands for an unlisted event fail an assertion" =
+      let
+        config = evaluate {
+          programs.inceptool = {
+            enable = true;
+            claudeCode = {
+              enable = true;
+              extraCommands.Stop = [ "x" ];
+            };
+          };
+        };
+      in
+      lib.any (a: !a.assertion) config.assertions;
+
+    "hook order places the groups among the user's own" =
+      let
+        settings =
+          (evaluate {
+            programs.inceptool = {
+              enable = true;
+              claudeCode = {
+                enable = true;
+                order = 500;
+              };
+            };
+            programs.claude-code.settings.hooks.PreToolUse = [ (hook "mine") ];
+          }).programs.claude-code.settings;
+      in
+      settings.hooks.PreToolUse == [
+        (hook "${exe} claude PreToolUse")
+        (hook "mine")
       ];
 
     "status line" =
