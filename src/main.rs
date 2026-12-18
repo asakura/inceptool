@@ -18,7 +18,7 @@
 //! [`inceptool_engine::Registry`], normalize the incoming hook payload into
 //! a [`Conn`](inceptool_protocol::session::Conn) via the selected
 //! [`Driver`], run it through the pipeline, and write the result to stdout.
-//! The `config` command instead prints the fully resolved configuration as
+//! The `config` command instead prints the merged configuration as
 //! TOML and exits, without touching stdin. The `statusline` command renders
 //! Claude Code's status line from stdin, bypassing the registry.
 //!

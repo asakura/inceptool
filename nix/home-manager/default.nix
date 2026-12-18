@@ -82,7 +82,8 @@ in
       description = ''
         Settings written to {file}`$XDG_CONFIG_HOME/inceptool/inceptool.toml`.
         No file is written while this is empty. Run `inceptool config` to see
-        every key and its current value.
+        the built-in rules and your overrides; untouched statusline settings
+        are not printed.
       '';
     };
 

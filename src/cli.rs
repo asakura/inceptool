@@ -19,9 +19,8 @@ use miette::{IntoDiagnostic as _, Result};
 ///   [`Driver::hook_kind`](inceptool_protocol::Driver::hook_kind) to
 ///   determine which stage pipeline bucket runs — dispatch is driven by this
 ///   CLI argument, not by inspecting the JSON payload.
-/// - `Config` prints the fully resolved configuration (built-in defaults
-///   merged with any user overrides) as TOML — the `git config --list`
-///   equivalent for `inceptool`'s merged settings.
+/// - `Config` prints the merged configuration (built-in rules plus any user
+///   overrides; untouched statusline settings are omitted) as TOML.
 /// - `Statusline` is what Claude Code's `statusLine` setting runs.
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
@@ -35,7 +34,7 @@ pub enum Command {
         /// The raw hook event name, in Gemini CLI's vocabulary.
         hook: String,
     },
-    /// Print the fully resolved configuration as TOML.
+    /// Print the merged configuration (built-in rules and overrides) as TOML.
     Config,
     /// Render the Claude Code status line from the JSON on stdin.
     Statusline {
