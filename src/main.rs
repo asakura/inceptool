@@ -22,6 +22,9 @@
 //! TOML and exits, without touching stdin. The `statusline` command renders
 //! Claude Code's status line from stdin, bypassing the registry.
 //!
+//! `main` returns the process [`ExitCode`]: hook outputs that halt the host
+//! carry their own status, and any failure surfaces as a `miette` report.
+//!
 //! See the workspace `README.md` for the architecture overview, stage
 //! pipeline, and `inceptool.toml` configuration format.
 //!
@@ -30,7 +33,6 @@
 //! - **[`cli`]**: Parses `<command> [args]` into a [`cli::Cli`] and a
 //!   resolved [`cli::Action`].
 //! - **[`config`]**: Loads `inceptool.toml` user configuration.
-//! - **`error`**: CLI-specific error types.
 //! - **[`logging`]**: Initializes the `tracing` subscriber.
 //! - **[`registry`]**: Builds the stage [`inceptool_engine::Registry`] from configuration.
 //! - **`mock_stage`** (feature `test-util`): Test-only stages for the integration tests.
