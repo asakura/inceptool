@@ -200,45 +200,6 @@ fn integration_invalid_hook_fails_fast(inceptool_cmd: Result<TestEnv>) -> Result
     Ok(())
 }
 
-// The mock worktree stage it exercises (`registry::register_mock_stages`) is only
-// compiled under `debug_assertions`, so release-profile test runs (crane's
-// `cargo test --release`) must skip this test. A dedicated test-only cargo feature
-// would let it run in every profile.
-#[cfg(debug_assertions)]
-#[rstest]
-fn integration_worktree_create_special_case(inceptool_cmd: Result<TestEnv>) -> Result<()> {
-    let mut inceptool_cmd = inceptool_cmd?;
-
-    let input = serde_json::json!({
-        "session_id": "test",
-        "hook_event_name": "WorktreeCreate",
-        "subagent_name": "explorer",
-        "worktree_id": "wt-1",
-        "git_root": "/repo",
-        "parent_path": "/repo/.worktrees/main"
-    });
-
-    let assert = inceptool_cmd
-        .cmd
-        .args(["claude", "WorktreeCreate"])
-        .env("INCEPTOOL_TEST_MOCK_WORKTREE", "1")
-        .write_stdin(input.to_string())
-        .assert()
-        .success()
-        .stderr(predicate::str::is_empty());
-
-    let stdout = String::from_utf8(assert.get_output().stdout.clone()).into_diagnostic()?;
-
-    // Verify it prints ONLY the raw string path, without any JSON envelope!
-    if stdout != "/mock/worktree/path" {
-        return Err(miette::miette!(
-            "expected raw worktree path on stdout, got: {stdout:?}"
-        ));
-    }
-
-    Ok(())
-}
-
 #[rstest]
 fn integration_config_prints_resolved_toml(inceptool_cmd: Result<TestEnv>) -> Result<()> {
     let mut inceptool_cmd = inceptool_cmd?;

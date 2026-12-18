@@ -249,6 +249,18 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[features]
+# Compiles test-only stages (e.g. a mock `WorktreeCreate` stage) into the
+# binary so the integration tests can drive hook paths that are otherwise
+# impractical to trigger. Never enabled in release builds; run the tests that
+# need it with `cargo test --features test-util`.
+test-util = []
+
+[[test]]
+name = "mock_worktree_test"
+path = "tests/mock_worktree_test.rs"
+required-features = ["test-util"]
+
 [dev-dependencies]
 assert_cmd.workspace = true
 insta.workspace = true

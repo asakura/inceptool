@@ -33,12 +33,15 @@
 //! - **`error`**: CLI-specific error types.
 //! - **[`logging`]**: Initializes the `tracing` subscriber.
 //! - **[`registry`]**: Builds the stage [`inceptool_engine::Registry`] from configuration.
+//! - **`mock_stage`** (feature `test-util`): Test-only stages for the integration tests.
 //! - **[`output`]**: Formats the engine's output and writes it to stdout.
 //! - **[`statusline`]**: Renders the Claude Code status line.
 
 mod cli;
 mod config;
 mod logging;
+#[cfg(feature = "test-util")]
+mod mock_stage;
 mod output;
 mod registry;
 mod statusline;
