@@ -159,7 +159,7 @@ impl RunOutcome {
 
 impl Stage for PreCommitRunnerStage {
     fn name(&self) -> &'static str {
-        "pre-commit-runner"
+        Self::NAME
     }
 
     fn hook(&self) -> HookKind {
@@ -240,6 +240,10 @@ impl Stage for PreCommitRunnerStage {
 }
 
 impl PreCommitRunnerStage {
+    /// Name under which this stage is registered and configured in
+    /// `inceptool.toml`.
+    pub const NAME: &'static str = "pre-commit-runner";
+
     /// Returns `true` when `hook` should run against `file_path`.
     ///
     /// Checks `always_run` first (bypasses patterns), then the `files` inclusion
@@ -1126,6 +1130,18 @@ mod tests {
             );
 
             Ok(())
+        }
+    }
+
+    mod name {
+        use super::*;
+
+        #[rstest]
+        fn stage_name_is_the_exported_constant() {
+            assert_eq!(
+                Stage::name(&PreCommitRunnerStage),
+                PreCommitRunnerStage::NAME
+            );
         }
     }
 }
