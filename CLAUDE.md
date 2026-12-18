@@ -96,7 +96,7 @@ rules = "del dead-code (no commented-out blocks; no #[expect(dead_code)] on prod
 [workflow]
 # Every arrow is a BLOCKING gate — do not proceed until the current step is complete
 steps = "Explore(read code before writing any) → Plan(>3 files: write plan+get confirmation) → Test(new behavior→failing tests first; regression→reproducing test BEFORE fix) → Impl → check(fix every warning before continuing) → fmt → Docs(update //! for every pattern or stage change)"
-cmd   = "cargo fmt --check --workspace && cargo check --workspace --all-targets && cargo clippy --workspace --all-targets && cargo test --workspace"
+cmd   = "cargo fmt --all --check && cargo check --workspace --all-targets && cargo clippy --workspace --all-targets && cargo test --workspace"
 
 [examples]
 suppress = '''
