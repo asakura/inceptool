@@ -9,7 +9,6 @@ use inceptool_stages::{
 
 #[cfg(debug_assertions)]
 use std::env;
-use std::path::Path;
 
 #[cfg(debug_assertions)]
 const MOCK_WORKTREE_ENV: &str = "INCEPTOOL_TEST_MOCK_WORKTREE";
@@ -17,7 +16,7 @@ const MOCK_WORKTREE_ENV: &str = "INCEPTOOL_TEST_MOCK_WORKTREE";
 const MOCK_WORKTREE_PATH: &str = "/mock/worktree/path";
 
 /// Registers the standard stages enabled by `config`.
-pub fn build_registry(config: &Config) -> Registry {
+pub fn build_registry(mut config: Config) -> Registry {
     tracing::debug!(?config, "building registry from configuration");
     let mut registry = Registry::new();
 
@@ -35,8 +34,8 @@ pub fn build_registry(config: &Config) -> Registry {
         RtkStage::NAME => RtkStage,
         FlakeLockSummarizationStage::NAME => FlakeLockSummarizationStage,
         ReadWriteGuardStage::NAME => ReadWriteGuardStage::new(
-            config.read_write_guard_rules().clone(),
-            config.repo_root().map(Path::to_path_buf),
+            config.take_read_write_guard_rules(),
+            config.take_repo_root(),
         ),
         PreCommitRunnerStage::NAME => PreCommitRunnerStage,
     );

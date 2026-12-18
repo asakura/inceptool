@@ -5,7 +5,7 @@ use crate::statusline::{Appearance, Workday};
 use inceptool_stages::read_write_guard::RuleSet;
 
 use std::{
-    env,
+    env, mem,
     path::{Path, PathBuf},
 };
 
@@ -87,19 +87,20 @@ impl Config {
         self.settings.is_hook_enabled(name)
     }
 
-    /// The resolved guarded-file rules for
-    /// [`ReadWriteGuardStage`](inceptool_stages::ReadWriteGuardStage).
-    #[must_use = "returns the rule set; has no side effects"]
-    pub const fn read_write_guard_rules(&self) -> &RuleSet {
-        self.settings.read_write_guard_rules()
+    /// Moves the guarded-file rules out of the configuration, leaving an
+    /// empty set behind, so the stage can own them without a clone.
+    #[must_use = "returns the moved-out rule set; the configuration keeps none"]
+    pub fn take_read_write_guard_rules(&mut self) -> RuleSet {
+        mem::take(&mut self.settings.read_write_guard_rules)
     }
 
-    /// The enclosing git repository's working directory, if there is one — for
+    /// Moves the enclosing git repository's working directory, if there is
+    /// one, out of the configuration — for
     /// [`ReadWriteGuardStage::new`](inceptool_stages::ReadWriteGuardStage::new)
     /// to anchor full-path glob rules to the repo root.
-    #[must_use = "returns the discovered repo root; has no side effects"]
-    pub fn repo_root(&self) -> Option<&Path> {
-        self.repo_root.as_deref()
+    #[must_use = "returns the moved-out repo root; the configuration keeps none"]
+    pub const fn take_repo_root(&mut self) -> Option<PathBuf> {
+        self.repo_root.take()
     }
 
     /// Renders the merged settings as TOML text, for `inceptool config`.
@@ -131,8 +132,46 @@ mod tests {
     enum TestError {
         #[error(transparent)]
         Io(#[from] io::Error),
+        #[error(transparent)]
+        Config(#[from] ConfigError),
         #[error("Test failure: {0}")]
         Failure(String),
+    }
+
+    mod take {
+        use super::*;
+
+        fn base_config(repo_root: Option<PathBuf>) -> Result<Config, TestError> {
+            Ok(Config {
+                settings: Settings::from(RawConfig::parse_base_config()?),
+                repo_root,
+            })
+        }
+
+        #[rstest]
+        fn rules_move_out_and_leave_the_config_empty() -> Result<(), TestError> {
+            let mut config = base_config(None)?;
+
+            let rules = config.take_read_write_guard_rules();
+
+            assert!(rules.get("Cargo.lock").is_some());
+            assert!(
+                config
+                    .take_read_write_guard_rules()
+                    .get("Cargo.lock")
+                    .is_none()
+            );
+            Ok(())
+        }
+
+        #[rstest]
+        fn repo_root_moves_out_once() -> Result<(), TestError> {
+            let mut config = base_config(Some(PathBuf::from("/repo")))?;
+
+            assert_eq!(config.take_repo_root(), Some(PathBuf::from("/repo")));
+            assert_eq!(config.take_repo_root(), None);
+            Ok(())
+        }
     }
 
     mod statusline_from {
