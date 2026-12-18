@@ -11,10 +11,6 @@ use inceptool_stages::{
 use std::env;
 use std::path::Path;
 
-const RTK_STAGE: &str = "rtk";
-const FLAKE_LOCK_STAGE: &str = "flake-lock-summarization";
-const READ_WRITE_GUARD_STAGE: &str = "read-write-guard";
-const PRE_COMMIT_RUNNER_STAGE: &str = "pre-commit-runner";
 #[cfg(debug_assertions)]
 const MOCK_WORKTREE_ENV: &str = "INCEPTOOL_TEST_MOCK_WORKTREE";
 #[cfg(debug_assertions)]
@@ -36,13 +32,13 @@ pub fn build_registry(config: &Config) -> Registry {
     }
 
     register_stages!(
-        RTK_STAGE => RtkStage,
-        FLAKE_LOCK_STAGE => FlakeLockSummarizationStage,
-        READ_WRITE_GUARD_STAGE => ReadWriteGuardStage::new(
+        RtkStage::NAME => RtkStage,
+        FlakeLockSummarizationStage::NAME => FlakeLockSummarizationStage,
+        ReadWriteGuardStage::NAME => ReadWriteGuardStage::new(
             config.read_write_guard_rules().clone(),
             config.repo_root().map(Path::to_path_buf),
         ),
-        PRE_COMMIT_RUNNER_STAGE => PreCommitRunnerStage,
+        PreCommitRunnerStage::NAME => PreCommitRunnerStage,
     );
 
     #[cfg(debug_assertions)]

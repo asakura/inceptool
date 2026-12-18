@@ -111,7 +111,7 @@ enum FailureCause<'a> {
 
 impl Stage for RtkStage {
     fn name(&self) -> &'static str {
-        "rtk"
+        Self::NAME
     }
 
     fn hook(&self) -> HookKind {
@@ -164,6 +164,10 @@ impl Stage for RtkStage {
 }
 
 impl RtkStage {
+    /// Name under which this stage is registered and configured in
+    /// `inceptool.toml`.
+    pub const NAME: &'static str = "rtk";
+
     /// Pipes `cmd` through `rtk rewrite` and classifies the result.
     #[must_use = "returns the rewrite outcome; discarding it drops the classification entirely"]
     fn rewrite(cmd: &str) -> RewriteOutcome {
@@ -342,5 +346,14 @@ mod tests {
                 "rtk rewrite failed for `git status`: produced non-UTF-8 output".to_owned()
             )
         );
+    }
+
+    mod name {
+        use super::*;
+
+        #[rstest]
+        fn stage_name_is_the_exported_constant() {
+            assert_eq!(Stage::name(&RtkStage), RtkStage::NAME);
+        }
     }
 }

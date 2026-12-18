@@ -22,7 +22,7 @@ pub struct ReadWriteGuardStage {
 
 impl Stage for ReadWriteGuardStage {
     fn name(&self) -> &'static str {
-        "read-write-guard"
+        Self::NAME
     }
 
     fn hook(&self) -> HookKind {
@@ -67,6 +67,10 @@ impl Stage for ReadWriteGuardStage {
 }
 
 impl ReadWriteGuardStage {
+    /// Name under which this stage is registered and configured in
+    /// `inceptool.toml`.
+    pub const NAME: &'static str = "read-write-guard";
+
     /// Builds the stage from a fully resolved [`RuleSet`] (the caller is
     /// responsible for merging built-in defaults with any user overrides)
     /// and the enclosing git repository's working directory, if known — used
@@ -97,5 +101,24 @@ impl ReadWriteGuardStage {
             .and_then(|root| Path::new(file_path).strip_prefix(root).ok())
             .and_then(Path::to_str)
             .unwrap_or(file_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use rstest::rstest;
+
+    mod name {
+        use super::*;
+
+        #[rstest]
+        fn stage_name_is_the_exported_constant() {
+            assert_eq!(
+                Stage::name(&ReadWriteGuardStage::new(RuleSet::default(), None)),
+                ReadWriteGuardStage::NAME
+            );
+        }
     }
 }

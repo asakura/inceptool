@@ -78,7 +78,7 @@ struct Summary<'a>(&'a [DiffEntry]);
 
 impl Stage for FlakeLockSummarizationStage {
     fn name(&self) -> &'static str {
-        "flake-lock-summarization"
+        Self::NAME
     }
 
     fn hook(&self) -> HookKind {
@@ -185,6 +185,12 @@ fn write_entry(f: &mut fmt::Formatter<'_>, entry: &DiffEntry) -> fmt::Result {
     } else {
         write!(f, "{}", short_rev(&entry.cur_rev))
     }
+}
+
+impl FlakeLockSummarizationStage {
+    /// Name under which this stage is registered and configured in
+    /// `inceptool.toml`.
+    pub const NAME: &'static str = "flake-lock-summarization";
 }
 
 impl fmt::Display for Summary<'_> {
@@ -509,6 +515,18 @@ mod tests {
             assert_eq!(
                 Summary(&entries).to_string(),
                 "flake.lock read blocked \u{2014} use this summary instead (1 inputs, 1 changed vs HEAD):\n  nixpkgs: NixOS/nixpkgs@1111111 -> 2222222"
+            );
+        }
+    }
+
+    mod name {
+        use super::*;
+
+        #[rstest]
+        fn stage_name_is_the_exported_constant() {
+            assert_eq!(
+                Stage::name(&FlakeLockSummarizationStage),
+                FlakeLockSummarizationStage::NAME
             );
         }
     }
