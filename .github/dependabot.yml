@@ -5,7 +5,8 @@ updates:
   - package-ecosystem: cargo
     directory: "/"
     schedule:
-      interval: daily
+      interval: weekly
+      day: monday
     cooldown:
       default-days: 7
       semver-major-days: 14
@@ -17,9 +18,9 @@ updates:
     directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly
+      day: monday
     cooldown:
       default-days: 7
-      semver-major-days: 14
     groups:
       # init/analyze must run the same version or analyze aborts.
       codeql-action:
