@@ -2,6 +2,216 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.5] - 2026-12-19
+
+### [ADD] Features
+
+- *(cli)* Add statusline subcommand for Claude Code
+
+- *(cli)* Rework the Claude Code status line
+
+- *(cli)* Count status line changes from git
+
+- *(cli)* Draw the context bar in one color
+
+- *(cli)* Separate status line segments with ┃
+
+- *(cli)* Run status line git calls with a deadline
+
+- *(cli)* Back off from slow git calls in the status line
+
+- *(cli)* Show the branch and its upstream distance in the status line
+
+- *(cli)* Count untracked files in the status line
+
+- *(cli)* Show a rebase or merge under way in the status line
+
+- *(cli)* Wrap the status line at the tmux pane width
+
+- *(cli)* Show the context size next to COMPACT NOW
+
+- *(cli)* Count the status line's days to a reset in working days
+
+- *(cli)* Make the status line's limits and colors configurable
+
+- *(nix)* Add Home Manager modules with a stylix target for the status line
+
+- *(nix)* Configure inceptool and its Claude Code wiring from Home Manager
+
+- *(nix)* Chain extra commands and order the Claude Code hook groups
+
+
+### [FIX] Bug Fixes
+
+- *(nix)* Make nix flake check pass in the sandbox
+
+- *(nix)* Name workspace-wide checks after the workspace
+
+- *(nix)* Drop the ignored nixpkgs.config flake output
+
+- *(cli)* Count every untracked file in the status line
+
+- *(cli)* Count the lines of untracked files in the status line
+
+- *(cli)* List untracked files after the other status line git calls
+
+- *(cli)* Leave untracked lines out of the status line while git is slow
+
+- *(cli)* Keep binary files out of the status line's read budget
+
+- *(cli)* Count the lines of untracked files with non-UTF-8 names
+
+- *(cli)* Limit the time the status line spends reading untracked files
+
+- *(cli)* Keep logging alive when the cache dir or log file is unusable
+
+- *(config)* Report and ignore [hooks.<name>] tables that name no stage
+
+- *(config)* Make inceptool config fail on a config file that cannot load
+
+
+### [MOD] Refactor
+
+- *(cli)* Derive the status line's token count cell from the mark
+
+- *(cli)* Separate config discovery and merged settings
+
+- *(cli)* Name the magic literals in main, registry and output
+
+- *(protocol)* Let each driver report its own name
+
+- *(stages)* Export each stage's name as a constant the registry reuses
+
+- *(cli)* Move the guard rules and repo root out of Config instead of cloning
+
+- *(cli)* Replace the debug_assertions mock stage with a test-util feature
+
+- *(cli)* Render hook output purely and return the exit code from main
+
+
+### [DOC] Documentation
+
+- Use valid cargo fmt invocation in CLAUDE.md workflow
+
+- *(cli)* List only the binary modules that exist in main's module docs
+
+- *(readme)* Rewrite around configuration, stages and Home Manager options
+
+- Fix stale stage, matcher and config-output descriptions
+
+
+### [CHK] Testing
+
+- *(cli)* Nest the cli tests per behavior and add the Failure variant
+
+- *(nix)* Cover the stylix target with stylix disabled
+
+
+### [SYS] Miscellaneous Tasks
+
+- *(setup)* Add shared setup-nix action
+
+- *(cargo)* Update transitive dependencies in Cargo.lock
+
+- Move inline logic into scripts
+
+- *(dependabot)* Check cargo dependencies daily
+
+- *(release)* Publish only after CI passes
+
+- *(codeql)* Filter pushes and chain alerts
+
+- Single lint definition and workflow linters
+
+- Move SECURITY.md to .github
+
+- Add CODEOWNERS
+
+- Name the full version in every action pin comment
+
+- *(cargo)* Update transitive dependencies in Cargo.lock
+
+- *(flake)* Bump rust-overlay
+
+- *(deny)* Ignore heapless 0.8 unsound advisories pulled in via gix-hash
+
+- *(cargo)* Update transitive dependencies in Cargo.lock
+
+- *(codeql)* Align init with analyze at v4.39.4 and group dependabot updates
+
+- *(dependabot)* Wait 7 days before proposing a new release
+
+- *(cargo)* Update transitive dependencies in Cargo.lock
+
+- *(flake)* Nix flake update
+
+- *(cargo)* Cargo update
+
+- Automerge safe dependabot updates behind bump-sentinel
+
+- Run dependabot on mondays with a valid cooldown
+
+- Bump bump-sentinel to v2.1.0
+
+
+### Build
+
+- *(nix)* Run the test suite when building the package
+
+- *(deps)* Bump serde-saphyr from 2.0.0 to 2.1.0
+
+- *(deps)* Bump syn from 3.0.9 to 3.0.10
+
+- *(deps)* Bump smallvec from 1.16.4 to 1.16.5
+
+- *(deps)* Bump toml from 1.1.8+spec-1.1.0 to 1.2.1+spec-1.1.0
+
+- *(deps)* Bump serde-saphyr from 2.1.0 to 2.1.1
+
+- *(deps)* Bump fancy-regex from 0.20.0 to 0.20.2
+
+- *(deps)* Bump clap from 4.6.7 to 4.6.8
+
+- *(deps)* Bump gix from 0.90.0 to 0.91.0
+
+- *(deps)* Bump peter-evans/create-pull-request from 8.1.1 to 8.1.3
+
+- *(deps)* Bump github/codeql-action/init from 4.39.1 to 4.39.3
+
+- *(deps)* Bump github/codeql-action/analyze from 4.39.1 to 4.39.4
+
+- *(deps)* Bump serde_json from 1.0.154 to 1.0.157
+
+- *(deps)* Bump cachix/cachix-action in /.github/actions/setup-nix
+
+- *(deps)* Replace yanked serde and pin-project-lite releases
+
+- *(stages)* Drop the unused regex dependency
+
+- *(parable)* Drop dependencies nothing on main uses yet
+
+- Switch release profile to thin LTO
+
+- *(deps)* Bump jiff from 1.0.3 to 1.1.1
+
+- *(deps)* Bump rstest from 0.29.0 to 0.29.1
+
+- *(deps)* Bump fancy-regex from 0.20.2 to 0.21.0
+
+- *(deps)* Bump release-plz/action from 0.5.148 to 0.5.149
+
+- *(deps)* Bump the codeql-action group across 1 directory with 2 updates
+
+
+### Flake.lock
+
+- Update
+
+- Update
+
+
+<!-- generated by git-cliff -->
+
 ## [0.3.4] - 2026-11-02
 
 ### [DOC] Documentation
