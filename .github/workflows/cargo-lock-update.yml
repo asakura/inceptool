@@ -5,35 +5,21 @@ on:
     - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: update-cargo-lock
+  cancel-in-progress: false
 
 jobs:
   update-cargo-lock:
+    # No `pull_request` trigger exists for this workflow at all (schedule /
+    # manual dispatch only); this guard additionally no-ops the job if a fork
+    # happens to enable this scheduled workflow on their own copy.
     if: github.repository_owner == 'asakura'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup-nix # zizmor: ignore[self-repository] -- actionlint rejects `$/` (no ref)
-
-      - name: Run cargo update and check what changed
-        id: cargo_update
-        run: nix develop -c bash .github/scripts/update-cargo-lock.sh
-
-      - name: Create Pull Request
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
-        with:
-          title: "chore(cargo): update transitive dependencies in Cargo.lock"
-          commit-message: "chore(cargo): update transitive dependencies in Cargo.lock"
-          branch: "chore/update-cargo-lock"
-          delete-branch: true
-          labels: |
-            dependencies
-            automated
+      contents: read # the callee checks out the repository
+    uses: asakura/actions/.github/workflows/update-cargo-lock.yml@b07c60ae423b229a4e61136f668f8e815bb8f775 # v2.3.0
+    secrets:
+      app-id: ${{ secrets.APP_ID }}
+      app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
