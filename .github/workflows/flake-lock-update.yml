@@ -5,8 +5,11 @@ on:
     - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: update-flake-lock
+  cancel-in-progress: false
 
 jobs:
   update-flake-lock:
@@ -14,22 +17,9 @@ jobs:
     # manual dispatch only); this guard additionally no-ops the job if a fork
     # happens to enable this scheduled workflow on their own copy.
     if: github.repository_owner == 'asakura'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/setup-nix # zizmor: ignore[self-repository] -- actionlint rejects `$/` (no ref)
-
-      - name: Update flake.lock
-        uses: DeterminateSystems/update-flake-lock@da03c0f078bc4b2c37ee4f7e072d34bf8f188bb3 # v29
-        with:
-          pr-title: "chore(flake): update flake.lock"
-          pr-labels: |
-            dependencies
-            automated
+      contents: read # the callee checks out the repository
+    uses: asakura/actions/.github/workflows/update-flake-lock.yml@b07c60ae423b229a4e61136f668f8e815bb8f775 # v2.3.0
+    secrets:
+      app-id: ${{ secrets.APP_ID }}
+      app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
