@@ -98,7 +98,7 @@ pub struct DiffEntry {
 impl FlakeLock<'_> {
     /// Returns `true` if this lock has no nodes at all (not even `"root"`).
     #[must_use = "discards whether the parsed lock has any nodes"]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
 
