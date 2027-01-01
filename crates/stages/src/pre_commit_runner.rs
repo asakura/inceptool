@@ -50,8 +50,11 @@
 //! - If an earlier hook's change is fully reverted by a later one, the net diff is
 //!   empty and no modification is reported, even though individual hooks ran.
 
+use crate::file_tags::{is_known, tags_for};
+
 use gix::diff::blob::unified_diff::{ConsumeBinaryHunk, ContextSize};
 use gix::diff::blob::{Algorithm, Diff, InternedInput, UnifiedDiff};
+
 use inceptool_engine::{EngineError, Stage};
 use inceptool_parsers::pre_commit::{Hook, PreCommitConfig};
 use inceptool_protocol::{
@@ -210,10 +213,12 @@ impl Stage for PreCommitRunnerStage {
             .strip_prefix(config_root)
             .map_or(Cow::Borrowed(file_path), |p| p.to_string_lossy());
 
+        let tags = tags_for(config_root, &rel_file_path);
+
         let mut outcome = RunOutcome::default();
 
         for hook in config.hooks() {
-            if !Self::file_matches_hook(hook, &rel_file_path) {
+            if !Self::file_matches_hook(hook, &rel_file_path, &tags) {
                 tracing::trace!(
                     hook_id = hook.id(),
                     file_path = rel_file_path.as_ref(),
@@ -247,11 +252,14 @@ impl PreCommitRunnerStage {
     /// Returns `true` when `hook` should run against `file_path`.
     ///
     /// Checks `always_run` first (bypasses patterns), then the `files` inclusion
-    /// regex, then the `exclude` regex. Regex compile errors are logged and cause
-    /// the hook to be skipped either way, so a malformed pattern fails closed
+    /// regex, then the `types` (all), `types_or` (any, when non-empty) and
+    /// `exclude_types` (none) file tags, then the `exclude` regex. `tags` are the
+    /// file's tags (see [`tags_for`]). A `types` entry that no file can carry
+    /// is logged, since it makes the hook never run. Regex compile errors are
+    /// logged and cause the hook to be skipped either way, so a malformed pattern fails closed
     /// instead of silently running (`files`) or silently not excluding (`exclude`).
     #[must_use = "discards whether the hook applies to this file, causing it to be silently skipped or always run"]
-    fn file_matches_hook(hook: &Hook<'_>, file_path: &str) -> bool {
+    fn file_matches_hook(hook: &Hook<'_>, file_path: &str, tags: &[&str]) -> bool {
         if hook.always_run() {
             return true;
         }
@@ -268,6 +276,24 @@ impl PreCommitRunnerStage {
                     return false;
                 }
             }
+        }
+
+        let wanted = [hook.types(), hook.types_or(), hook.exclude_types()].concat();
+        for tag in wanted.iter().filter(|t| !is_known(t)) {
+            tracing::warn!(
+                hook_id = hook.id(),
+                tag = tag.as_ref(),
+                "unknown file type tag"
+            );
+        }
+
+        let has = |t: &Cow<'_, str>| tags.contains(&t.as_ref());
+
+        if !hook.types().iter().all(has)
+            || (!hook.types_or().is_empty() && !hook.types_or().iter().any(has))
+            || hook.exclude_types().iter().any(has)
+        {
+            return false;
         }
 
         if let Some(regex_result) = hook.exclude_regex() {
@@ -542,6 +568,11 @@ mod tests {
         }
     }
 
+    /// Tags of `file` by name alone, as for a file that does not exist.
+    fn name_tags(file: &str) -> Vec<&'static str> {
+        tags_for(Path::new("/nonexistent-root"), file)
+    }
+
     /// Parses `yaml` and returns its first hook, cloned to outlive the parsed config.
     fn first_hook(yaml: &str) -> Result<Hook<'_>, TestError> {
         let config = PreCommitConfig::parse(yaml)?;
@@ -651,6 +682,49 @@ mod tests {
                 let mut conn = post_tool_use_conn("Edit", None, &raw_in, &raw_out);
 
                 assert!(stage.run(&mut conn)?.is_none());
+
+                Ok(())
+            }
+
+            #[rstest]
+            fn hook_scoped_by_types_skips_other_files() -> Result<(), TestError> {
+                let dir = tempfile::TempDir::new()?;
+                let marker = dir.path().join("ran");
+                fs::write(
+                    dir.path().join(PRE_COMMIT_CONFIG),
+                    format!(
+                        indoc! {"
+                            repos:
+                            - repo: local
+                              hooks:
+                              - id: shellish
+                                name: shellish
+                                language: system
+                                entry: touch {}
+                                files: ''
+                                types: [shell]
+                                pass_filenames: false
+                            "},
+                        marker.display()
+                    ),
+                )?;
+                fs::write(dir.path().join("a.rs"), "fn main() {}\n")?;
+                fs::write(dir.path().join("a.sh"), "echo\n")?;
+
+                let cwd = dir.path().to_string_lossy().into_owned();
+                let raw_out = RawValue::from_string("{}".to_owned())?;
+                let stage = PreCommitRunnerStage;
+
+                for (file, ran) in [("a.rs", false), ("a.sh", true)] {
+                    let raw_in = RawValue::from_string(format!(
+                        r#"{{"file_path": "{}"}}"#,
+                        dir.path().join(file).display()
+                    ))?;
+                    let mut conn = post_tool_use_conn("Edit", Some(&cwd), &raw_in, &raw_out);
+                    stage.run(&mut conn)?;
+
+                    assert_eq!(marker.exists(), ran, "{file}");
+                }
 
                 Ok(())
             }
@@ -867,6 +941,74 @@ mod tests {
             "src/foo.rs",
             true
         )]
+        #[case::types_matches(
+            indoc! {"
+                repos:
+                - repo: local
+                  hooks:
+                  - id: test
+                    files: ''
+                    types: [shell]
+                "},
+            "scripts/run.sh",
+            true
+        )]
+        #[case::types_empty_files_no_match(
+            indoc! {"
+                repos:
+                - repo: local
+                  hooks:
+                  - id: test
+                    files: ''
+                    types: [shell]
+                "},
+            "src/foo.rs",
+            false
+        )]
+        #[case::types_requires_all(
+            indoc! {"
+                repos:
+                - repo: local
+                  hooks:
+                  - id: test
+                    types: [shell, bash]
+                "},
+            "scripts/run.sh",
+            false
+        )]
+        #[case::types_or_any(
+            indoc! {"
+                repos:
+                - repo: local
+                  hooks:
+                  - id: test
+                    types_or: [toml, yaml]
+                "},
+            "ci.yml",
+            true
+        )]
+        #[case::types_or_none(
+            indoc! {"
+                repos:
+                - repo: local
+                  hooks:
+                  - id: test
+                    types_or: [toml, yaml]
+                "},
+            "src/foo.rs",
+            false
+        )]
+        #[case::exclude_types(
+            indoc! {"
+                repos:
+                - repo: local
+                  hooks:
+                  - id: test
+                    exclude_types: [rust]
+                "},
+            "src/foo.rs",
+            false
+        )]
         #[case::invalid_files_regex_fails_closed(
             indoc! {"
                 repos:
@@ -897,7 +1039,7 @@ mod tests {
             let hook = first_hook(yaml)?;
 
             assert_eq!(
-                PreCommitRunnerStage::file_matches_hook(&hook, file),
+                PreCommitRunnerStage::file_matches_hook(&hook, file, &name_tags(file)),
                 expected
             );
 
@@ -915,7 +1057,11 @@ mod tests {
                     always_run: true
                 "})?;
 
-            assert!(PreCommitRunnerStage::file_matches_hook(&hook, "src/foo.rs"));
+            assert!(PreCommitRunnerStage::file_matches_hook(
+                &hook,
+                "src/foo.rs",
+                &name_tags("src/foo.rs")
+            ));
 
             Ok(())
         }
