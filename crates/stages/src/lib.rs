@@ -16,6 +16,7 @@
 //! This crate contains all the built-in stages used by the engine to augment
 //! and enforce agent behavior during execution.
 
+mod file_tags;
 mod path_utils;
 
 pub mod flake_lock;
