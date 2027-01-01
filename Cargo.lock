@@ -1390,7 +1390,7 @@ checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
 name = "inceptool"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "inceptool-driver-claude"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "inceptool-protocol",
  "rstest",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "inceptool-driver-gemini"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "inceptool-protocol",
  "rstest",
@@ -1447,7 +1447,7 @@ dependencies = [
 
 [[package]]
 name = "inceptool-engine"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "inceptool-protocol",
  "rstest",
@@ -1458,7 +1458,7 @@ dependencies = [
 
 [[package]]
 name = "inceptool-parable"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "inceptool-corpus-parser",
  "miette",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "inceptool-parsers"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "fancy-regex",
  "rstest",
@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "inceptool-protocol"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "rstest",
  "serde",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "inceptool-stages"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "gix",
  "glob",
